@@ -1,0 +1,294 @@
+{
+  "type": "architecture",
+  "title": "PERIChain Enterprise Multi-Tenant Perishable Supply-Chain Control Tower",
+  "abstraction": "showcase",
+  "meta": {
+    "description": "Clean/Hexagonal Architecture (Ports & Adapters) with mandatory SOLID principles, deterministic state machines, and comprehensive observability",
+    "quality_profile": "showcase",
+    "project_scope": "perichain enterprise-grade prototype per ISO/IEC/IEEE 29148",
+    "created": "2026-11-29"
+  },
+  "nodes": [
+    {
+      "id": "api-layer",
+      "label": "API Layer (FastAPI)",
+      "title": "HTTP Presentation Layer",
+      "kind": "presentation",
+      "description": "Request validation, HTTP status mapping, routing to use cases. Includes middleware for correlation ID, tenant context, rate limiting, and request logging.",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "application-layer",
+      "label": "Application Layer",
+      "title": "Use Cases / Application Services",
+      "kind": "business",
+      "description": "Orchestrates single business workflows. Use cases: IngestTelemetryUseCase, ProcessExcursionsUseCase, MatchDemandUseCase, ScoreShipmentRiskUseCase, CreateContractUseCase, TransitionContractUseCase. Ports/Protocols defined here for infrastructure adapters.",
+      "x": 200,
+      "y": 0
+    },
+    {
+      "id": "domain-layer",
+      "label": "Domain Layer",
+      "title": "Pure Business Logic",
+      "kind": "core",
+      "description": "Entities, value objects, domain exceptions, and state machines. Zero external dependencies. Aggregates: Contract, Shipment, TelemetryEvent, Excursion. State machines: Contract lifecycle, Shipment lifecycle, Excursion detection with severity levels.",
+      "x": 400,
+      "y": 0
+    },
+    {
+      "id": "infrastructure-layer",
+      "label": "Infrastructure Layer",
+      "title": "Adapters & Implementations",
+      "kind": "adapter",
+      "description": "SQLAlchemy ORM models, Redis cache/rate-limiter/dedup, MinIO/S3 storage, SMTP/httpx notifications, Argon2id/bcrypt password hashing, JWT token service, OTP verification.",
+      "x": 600,
+      "y": 0
+    },
+    {
+      "id": "database-layer",
+      "label": "Database (PostgreSQL)",
+      "title": "Persistent Storage",
+      "kind": "storage",
+      "description": "SQLAlchemy models with tenant_id scoping on all entities. Unique constraints for idempotency (FR-TLM-002). BTREE indexes on tenant_id + device_id + recorded_at. RLS policies for multi-tenant isolation.",
+      "x": 800,
+      "y": 0
+    },
+    {
+      "id": "redis-layer",
+      "label": "Redis",
+      "title": "Cache & Rate Limiting",
+      "kind": "service",
+      "description": "Deduplication cache (SETNX, 24h TTL), rate limiter (200 events/sec sustained), session storage, OTP challenge store.",
+      "x": 600,
+      "y": -200
+    },
+    {
+      "id": "object-storage",
+      "label": "Object Storage (MinIO/S3)",
+      "title": "File Storage",
+      "kind": "storage",
+      "description": "Namespaced keys: /{tenant_id}/{entity_type}/{entity_id}/{filename}. Strategy pattern: MinIO (dev), S3 (prod).",
+      "x": 800,
+      "y": -200
+    },
+    {
+      "id": "notifications",
+      "label": "Notification Channels",
+      "title": "INotificationChannel Strategy",
+      "kind": "strategy",
+      "description": "Strategy pattern: InMemoryNotifier (dev), EmailNotifier (SMTP), WebhookNotifier (httpx). OCP-compliant - new channels added without modifying core.",
+      "x": 600,
+      "y": 200
+    },
+    {
+      "id": "ml-risk",
+      "label": "ML Risk Scoring",
+      "title": "Risk Intelligence Strategy",
+      "kind": "strategy",
+      "description": "Strategy pattern: IRiskScoringModel → BaselineLogisticModel, XGBoostRiskModel, RuleBasedFallbackModel. New models added without modifying core workflow.",
+      "x": 400,
+      "y": 400
+    },
+    {
+      "id": "identity",
+      "label": "Identity & Access",
+      "title": "Auth, RBAC, Tenant Management",
+      "kind": "security",
+      "description": "JWT tokens (15 min max), Argon2id password hashing (cost >= 12), OTP verification (Twilio/Mock), permissions, roles, tenant isolation. All auth dependencies injected via FastAPI Depends.",
+      "x": 200,
+      "y": 400
+    },
+    {
+      "id": "observability",
+      "label": "Observability",
+      "title": "Logging, Metrics, Health",
+      "kind": "infrastructure",
+      "description": "Structured JSON logs (structlog): timestamp, level, correlation_id, tenant_id, user_id, route, latency_ms. RED metrics at /metrics (Rate, Errors, Duration). /healthz liveness, /readyz readiness (DB, Redis, MinIO). Correlation ID propagation across all layers.",
+      "x": 0,
+      "y": 400
+    }
+  ],
+  "relationships": [
+    {
+      "from": "api-layer",
+      "to": "application-layer",
+      "label": "delegates to use cases",
+      "kind": "call"
+    },
+    {
+      "from": "application-layer",
+      "to": "domain-layer",
+      "label": "orchestrates business logic",
+      "kind": "call"
+    },
+    {
+      "from": "application-layer",
+      "to": "infrastructure-layer",
+      "label": "implements ports",
+      "kind": "via"
+    },
+    {
+      "from": "application-layer",
+      "to": "observability-layer",
+      "label": "emits events",
+      "kind": "emit"
+    },
+    {
+      "from": "infrastructure-layer",
+      "to": "database-layer",
+      "label": "persists data",
+      "kind": "writes"
+    },
+    {
+      "from": "infrastructure-layer",
+      "to": "redis-layer",
+      "label": "cache / rate-limit",
+      "kind": "writes"
+    },
+    {
+      "from": "infrastructure-layer",
+      "to": "object-storage",
+      "label": "stores files",
+      "kind": "writes"
+    },
+    {
+      "from": "infrastructure-layer",
+      "to": "notifications",
+      "label": "sends notifications",
+      "kind": "calls"
+    },
+    {
+      "from": "infrastructure-layer",
+      "to": "ml-risk",
+      "label": "runs risk models",
+      "kind": "calls"
+    },
+    {
+      "from": "api-layer",
+      "to": "identity",
+      "label": "authentication",
+      "kind": "calls"
+    },
+    {
+      "from": "identity",
+      "to": "application-layer",
+      "label": "provides tenant context",
+      "kind": "injects"
+    },
+    {
+      "from": "application-layer",
+      "to": "ml-risk",
+      "label": "scores risk",
+      "kind": "calls"
+    }
+  ],
+  "patterns": [
+    {
+      "name": "Hexagonal / Ports & Adapters (DIP)",
+      "description": "Domain defines ports (interfaces). Application uses ports. Infrastructure implements ports. No cyclic dependencies. Domain never imports from infrastructure or API.",
+      "layer": "cross-cutting"
+    },
+    {
+      "name": "Single Responsibility Principle (SRP)",
+      "description": "Routers validate + delegate, use cases orchestrate single workflows, domain has pure business logic, repositories handle persistence only.",
+      "layer": "cross-cutting"
+    },
+    {
+      "name": "Open/Closed Principle (OCP)",
+      "description": "Strategy pattern for risk models, storage channels, notification channels, and telemetry dedup strategies. New implementations added without modifying core.",
+      "layer": "cross-cutting"
+    },
+    {
+      "name": "Liskov Substitution Principle (LSP)",
+      "description": "InMemory* test doubles satisfy all behavioral invariants of interface contracts without throwing unexpected exceptions.",
+      "layer": "cross-cutting"
+    },
+    {
+      "name": "Interface Segregation Principle (ISP)",
+      "description": "Fine-grained protocols: ITelemetryIngestionPort (single method) vs IUserRepository (larger). IShipmentReader vs IShipmentWriter. Clients not forced to depend on unused methods.",
+      "layer": "cross-cutting"
+    },
+    {
+      "name": "Strict Multi-Tenancy",
+      "description": "Every tenant-scoped entity has tenant_id foreign key. All queries filter by tenant_id. Cross-tenant access returns 404 without leaking existence metadata. Object storage keys namespaced: /{tenant_id}/{entity_type}/{entity_id}/{filename}.",
+      "layer": "cross-cutting"
+    },
+    {
+      "name": "Deterministic State Machines",
+      "description": "Contract: DRAFT → OFFERED → ACCEPTED → IN_TRANSIT → DELIVERED → FULFILLED/BREACHED/CANCELLED. Shipment: timeline with POD. Alert: excursion severity (MINOR/MODERATE/CRITICAL) with audit trail. Illegal transitions raise HTTP 409 Conflict.",
+      "layer": "domain"
+    },
+    {
+      "name": "Idempotent Operations (FR-TLM-002)",
+      "description": "Dedup key: SHA-256(hash(device_id + recorded_at)). Redis SETNX (24h TTL) + DB unique constraint + ON CONFLICT DO NOTHING. Duplicate submissions return 200 OK without double-persisting.",
+      "layer": "telemetry-ingestion"
+    },
+    {
+      "name": "High-Throughput Ingestion (FR-TLM-001)",
+      "description": "≥200 events/sec sustained. Batch endpoints (max 100 events). Connection pooling, backpressure, circuit breakers. POST /v1/telemetry (single) and POST /v1/telemetry/batch (batch).",
+      "layer": "telemetry-ingestion"
+    },
+    {
+      "name": "Structured Observability",
+      "description": "Every request gets X-Correlation-ID. Structured JSON logs: timestamp, level, correlation_id, tenant_id, user_id, route, latency_ms. RED metrics at /metrics. /healthz (liveness) and /readyz (readiness).",
+      "layer": "cross-cutting"
+    }
+  ],
+  "api_endpoints": [
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "description": "User registration"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "description": "User login & token issuance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/refresh",
+      "description": "Token refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/telemetry",
+      "description": "Single telemetry event ingestion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/telemetry/batch",
+      "description": "Batch telemetry event ingestion (max 100 events)"
+    },
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "description": "Liveness probe"
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "description": "Readiness probe (DB, Redis, MinIO)"
+    },
+    {
+      "method": "GET",
+      "path": "/metrics",
+      "description": "Prometheus RED metrics exposition"
+    }
+  ],
+  "telemetry_flow": {
+    "step1": "IoT device → POST /v1/telemetry (single) or /v1/telemetry/batch (batch)",
+    "step2": "FastAPI router validates schema (Pydantic v2)",
+    "step3": "CorrelationIdMiddleware assigns X-Correlation-ID",
+    "step4": "TenantContextMiddleware extracts tenant from JWT claims",
+    "step5": "RateLimitMiddleware checks per-minute rate (configurable, 200 events/sec sustained)",
+    "step6": "IngestTelemetryUseCase computes dedup key: SHA-256(device_id + recorded_at)",
+    "step7": "Checks Redis cache (SETNX, 24h TTL) - if duplicate → 200 OK (idempotent)",
+    "step8": "Validates sensor values via TelemetryEvent value object",
+    "step9": "Persists via SQLAlchemyTelemetryRepository (ON CONFLICT DO NOTHING)",
+    "step10": "Emits immutable audit event (hash-chained record)",
+    "step11": "Triggers ProcessExcursionsUseCase (fire-and-forget)",
+    "step12": "ProcessExcursionsUseCase: looks up contract terms, evaluates temperature, creates/extends/closes Excursion entity, emits audit events, triggers notification channels"
+  }
+}

@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: perichain-postgres
+    restart: unless-stopped
+    environment:
+      # Bootstrap/admin role. The application never connects with this role:
+      # superusers bypass PostgreSQL row-level security.
+      POSTGRES_USER: perichain
+      POSTGRES_PASSWORD: perichain_secret
+      POSTGRES_DB: perichain_db
+      # Least-privilege runtime role created by docker/init-scripts/02-runtime-role.sh.
+      POSTGRES_APP_USER: perichain_app
+      POSTGRES_APP_PASSWORD: perichain_app_secret
+    ports:
+      # Dedicated host port avoids collisions with other local Postgres stacks.
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-scripts:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U perichain -d perichain_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: perichain-redis
+    restart: unless-stopped
+    ports:
+      # 6379 is commonly occupied by other local stacks; use a dedicated host port.
+      - "6382:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: perichain-minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+

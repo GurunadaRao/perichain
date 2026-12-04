@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import redis.asyncio as redis
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+# Ensure 'src' is in pythonpath so `perichain.*` resolves in a source checkout.
+src_path = str(Path(__file__).parent.parent / "src")
+if src_path not in sys.path:
+    sys.path.insert(0, src_path)
+
+import asyncpg  # noqa: E402
+from perichain.api.dependencies.container import get_request_db_session  # noqa: E402
+from perichain.api.main import create_app  # noqa: E402
+from perichain.infrastructure.bootstrap import AppServices, build_default_services, build_in_memory_services  # noqa: E402
+from perichain.infrastructure.config import Settings, settings  # noqa: E402
+from perichain.infrastructure.database.base import Base  # noqa: E402
+from perichain.infrastructure.database.engine import make_db_session_provider  # noqa: E402
+from perichain.infrastructure.database.models import (  # noqa: E402,F401 - register tables
+    AuditEventModel,
+    AuditSequenceModel,
+    TenantModel,
+    UserModel,
+)
+from perichain.infrastructure.database.schema import create_auth_schema  # noqa: E402
+
+TEST_DATABASE = "perichain_test_db"
+TEST_REDIS_URL = "redis://localhost:6382/15"
+
+
+@pytest.fixture
+def services() -> AppServices:
+    """Fresh set of in-memory adapters per test — no DB, Redis or network."""
+    return build_in_memory_services()
+
+
+@pytest.fixture
+def app(services: AppServices):
+    return create_app(services=services)
+
+
+@pytest.fixture
+async def client(app):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+        yield async_client
+
+
+@pytest.fixture
+async def db_env():
+    """Real PostgreSQL + Redis environment with isolated schema for one test.
+
+    Skips cleanly when Docker services are unavailable so the unit suite remains
+    runnable without infrastructure.
+    """
+    source_url = make_url(settings.DATABASE_URL)
+    admin_url = make_url(settings.DATABASE_ADMIN_URL)
+    assert source_url.host and source_url.port and source_url.username
+    assert admin_url.host and admin_url.port and admin_url.username
+    try:
+        admin = await asyncpg.connect(
+            host=admin_url.host,
+            port=admin_url.port,
+            user=admin_url.username,
+            password=admin_url.password or "",
+            database="postgres",
+            ssl=False,
+        )
+    except Exception as exc:  # pragma: no cover - environment dependent
+        pytest.skip(f"PostgreSQL container is unavailable: {exc}")
+
+    try:
+        exists = await admin.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", TEST_DATABASE)
+        if not exists:
+            await admin.execute(f'CREATE DATABASE "{TEST_DATABASE}"')
+    finally:
+        await admin.close()
+
+    # Reset any tables left by an earlier run as the admin role, then let the
+    # runtime role create them so RLS FORCE policies apply to their owner.
+    app_user = source_url.username.replace('"', '""')
+    admin_test = await asyncpg.connect(
+        host=admin_url.host,
+        port=admin_url.port,
+        user=admin_url.username,
+        password=admin_url.password or "",
+        database=TEST_DATABASE,
+        ssl=False,
+    )
+    try:
+        await admin_test.execute(
+            """
+            DO $reset$
+            DECLARE table_name text;
+            BEGIN
+                FOR table_name IN SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+                LOOP
+                    EXECUTE format('DROP TABLE IF EXISTS public.%I CASCADE', table_name);
+                END LOOP;
+            END
+            $reset$;
+            """
+        )
+        await admin_test.execute(
+            f'GRANT USAGE, CREATE ON SCHEMA public TO "{app_user}"'
+        )
+    finally:
+        await admin_test.close()
+
+    test_url = source_url.set(database=TEST_DATABASE)
+    engine = create_async_engine(test_url, echo=False, pool_pre_ping=True)
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.drop_all)
+        await create_auth_schema(engine)
+    except Exception as exc:  # pragma: no cover - environment dependent
+        await engine.dispose()
+        pytest.skip(f"Could not prepare test database: {exc}")
+
+    redis_client = redis.from_url(TEST_REDIS_URL, decode_responses=True)
+    try:
+        await redis_client.ping()
+        await redis_client.flushdb()
+    except Exception as exc:  # pragma: no cover - environment dependent
+        await engine.dispose()
+        await redis_client.aclose()
+        pytest.skip(f"Redis container is unavailable: {exc}")
+
+    cfg = Settings(
+        APP_ENV="development",
+        APP_DEBUG=True,
+        DATABASE_URL=str(test_url),
+        DATABASE_SYNC_URL=str(test_url.set(drivername="postgresql")),
+        REDIS_URL=TEST_REDIS_URL,
+        SECRET_KEY="test-only-secret-key-with-at-least-32-characters",
+    )
+    services = build_default_services(cfg)
+    session_factory = async_sessionmaker(
+        bind=engine, expire_on_commit=False, autocommit=False, autoflush=False
+    )
+    app = create_app(services=services)
+    app.dependency_overrides[get_request_db_session] = make_db_session_provider(session_factory)
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    )
+    yield SimpleNamespace(
+        app=app,
+        client=client,
+        services=services,
+        engine=engine,
+        session_factory=session_factory,
+        redis=redis_client,
+        settings=cfg,
+    )
+
+    await client.aclose()
+    await services.close()
+    await redis_client.aclose()
+    await engine.dispose()
+
+
+@pytest.fixture
+async def db_client(db_env):
+    yield db_env.client
