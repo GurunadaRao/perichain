@@ -12,6 +12,7 @@ from perichain.api.v1.contracts.schemas import (
     ContractPageResponse,
     ContractResponse,
     CreateContractRequest,
+    DisputeRequest,
 )
 from perichain.application.contracts.dto import (
     ContractActionCommand,
@@ -177,5 +178,22 @@ async def receive_contract(
     """The buyer confirms delivery, completing the contract."""
     result = await use_cases.receive.execute(
         tenant_id=claims.tenant_id, actor_user_id=claims.subject, contract_id=contract_id
+    )
+    return ContractResponse.model_validate(result)
+
+
+@router.post("/{contract_id}/dispute", response_model=ContractResponse)
+async def dispute_contract(
+    contract_id: uuid.UUID,
+    payload: DisputeRequest,
+    claims: AccessTokenClaims = _WRITE,
+    use_cases: ContractUseCases = Depends(get_contract_use_cases),
+) -> ContractResponse:
+    """Either party, after shipping: report that the delivery went wrong."""
+    result = await use_cases.dispute.execute(
+        tenant_id=claims.tenant_id,
+        actor_user_id=claims.subject,
+        contract_id=contract_id,
+        reason=payload.reason,
     )
     return ContractResponse.model_validate(result)

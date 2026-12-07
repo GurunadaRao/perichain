@@ -233,3 +233,34 @@ def test_seller_ships_then_buyer_receives(initiated_by: Party) -> None:
     d.push(act(d.contract.receive, d.buyer))
     assert d.contract.state is ContractState.FULFILLED
     assert verify_chain(d.events)
+
+
+def test_either_party_disputes_a_shipment_and_only_the_platform_closes_it() -> None:
+    d = make(Party.BUYER)
+    offer(d)
+
+    def act(step, tenant, **extra):  # type: ignore[no-untyped-def]
+        return step(actor_tenant_id=tenant, actor_user_id=d.user, head=d.head(), **extra)
+
+    d.push(act(d.contract.accept, d.seller))
+    with pytest.raises(InvariantViolationException):
+        act(d.contract.dispute, d.buyer, reason="never came")  # not shipped yet
+    d.push(act(d.contract.ship, d.seller))
+    d.push(act(d.contract.dispute, d.buyer, reason="spoiled"))
+    with pytest.raises(InvariantViolationException):
+        act(d.contract.cancel, d.seller)
+    with pytest.raises(InvariantViolationException):
+        act(d.contract.receive, d.buyer)
+
+    admin = uuid.uuid4()
+    with pytest.raises(InvariantViolationException):
+        d.contract.resolve(
+            ContractState.CANCELLED, actor_tenant_id=admin, actor_user_id=d.user, head=d.head(), note="no"
+        )
+    d.push(
+        d.contract.resolve(
+            ContractState.BREACHED, actor_tenant_id=admin, actor_user_id=d.user, head=d.head(), note="photos"
+        )
+    )
+    assert d.contract.state is ContractState.BREACHED
+    assert verify_chain(d.events)

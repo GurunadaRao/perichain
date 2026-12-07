@@ -261,6 +261,7 @@ class ContractModel(Base, TimestampMixin):
     )
     creator_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     initiated_by: Mapped[str] = mapped_column(String(8), nullable=False)
+    disputed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     buyer_name: Mapped[str] = mapped_column(String(255), nullable=False)
     seller_name: Mapped[str] = mapped_column(String(255), nullable=False)

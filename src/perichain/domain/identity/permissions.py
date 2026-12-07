@@ -22,6 +22,7 @@ class Permission(str, Enum):
     ONBOARDING_SUBMIT = "ONBOARDING_SUBMIT"
     REGISTRY_MANAGE = "REGISTRY_MANAGE"  # own profile location and listings
     REGISTRATION_REVIEW = "REGISTRATION_REVIEW"  # PLATFORM_ADMIN only (holds every permission)
+    DISPUTE_RESOLVE = "DISPUTE_RESOLVE"  # PLATFORM_ADMIN only
 
 
 #: All a not-yet-approved user's token carries: verify contacts and complete onboarding.

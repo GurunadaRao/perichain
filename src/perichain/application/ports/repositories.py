@@ -122,6 +122,8 @@ class IContractReader(Protocol):
 
     async def count_for_participant(self, *, state: ContractState | None = None) -> int: ...
 
+    async def list_disputed(self, *, limit: int, offset: int) -> list[Contract]: ...
+
 
 class IContractRepository(IContractReader, IContractWriter, Protocol):
     """Port for supply contracts shared by two tenants."""

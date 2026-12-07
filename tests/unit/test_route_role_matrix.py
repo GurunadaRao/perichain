@@ -28,6 +28,8 @@ AUTHENTICATED = "authenticated"  # any valid token; finer rules are permissions 
 PLATFORM_ADMIN = "platform_admin"  # farmer -> 403, admin -> 200
 # Admin-only actions on an id: farmer -> 403, admin passes the gate (404 for an unknown id).
 PLATFORM_ADMIN_ACTION = "platform_admin_action"
+# Admin-only and PostgreSQL-only: farmer -> 403 here; the admin side is an integration test.
+PLATFORM_ADMIN_DB = "platform_admin_db"
 
 ROUTE_ACCESS: dict[tuple[str, str], str] = {
     ("GET", "/healthz"): PUBLIC,
@@ -65,6 +67,9 @@ ROUTE_ACCESS: dict[tuple[str, str], str] = {
     ("POST", f"{V1}/contracts/{{contract_id}}/cancel"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/ship"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/receive"): AUTHENTICATED,
+    ("POST", f"{V1}/contracts/{{contract_id}}/dispute"): AUTHENTICATED,
+    ("GET", f"{V1}/admin/disputes"): PLATFORM_ADMIN_DB,
+    ("POST", f"{V1}/admin/disputes/{{contract_id}}/resolve"): PLATFORM_ADMIN_DB,
 }
 
 # Framework-generated documentation routes (closed in staging/production).
@@ -147,6 +152,15 @@ async def test_platform_admin_routes_split_by_role(
         )
         assert denied.status_code == 403, f"{method} {path}: farmer got {denied.status_code}"
         assert allowed.status_code == 200, f"{method} {path}: admin got {allowed.status_code}"
+
+    for (method, path), rule in ROUTE_ACCESS.items():
+        if rule != PLATFORM_ADMIN_DB:
+            continue
+        denied = await client.request(
+            method, _concrete(path), json={"outcome": "BREACHED", "note": "not allowed"},
+            headers=_bearer(farmer.json()["access_token"]),
+        )
+        assert denied.status_code == 403, f"{method} {path}: farmer got {denied.status_code}"
 
     for (method, path), rule in ROUTE_ACCESS.items():
         if rule != PLATFORM_ADMIN_ACTION:

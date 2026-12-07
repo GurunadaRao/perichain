@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,3 +42,27 @@ class RejectRequest(BaseModel):
     model_config = STRICT
 
     reason: str = Field(min_length=3, max_length=500)
+
+
+class DisputeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    buyer_name: str
+    seller_name: str
+    commodity_name: str
+    quantity_kg: float
+    raised_by: str
+    reason: str
+
+
+class ResolveDisputeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    outcome: Literal["FULFILLED", "BREACHED"]
+    note: str = Field(min_length=3, max_length=256)
+
+
+class ResolveDisputeResponse(BaseModel):
+    id: uuid.UUID
+    state: str

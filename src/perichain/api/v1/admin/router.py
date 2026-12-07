@@ -5,18 +5,28 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 
 from perichain.api.dependencies.auth import require_permissions
-from perichain.api.dependencies.container import IdentityUseCases, get_identity_use_cases
+from perichain.api.dependencies.container import (
+    ContractUseCases,
+    IdentityUseCases,
+    get_contract_use_cases,
+    get_identity_use_cases,
+)
 from perichain.api.v1.admin.schemas import (
+    DisputeResponse,
     RegistrationReviewListResponse,
     RegistrationReviewResponse,
     RejectRequest,
+    ResolveDisputeRequest,
+    ResolveDisputeResponse,
 )
 from perichain.application.ports.identity import AccessTokenClaims
+from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.identity.permissions import Permission
 
 router = APIRouter(prefix="/admin", tags=["Platform administration"])
 
 _REVIEW = Depends(require_permissions(Permission.REGISTRATION_REVIEW))
+_DISPUTES = Depends(require_permissions(Permission.DISPUTE_RESOLVE))
 
 
 @router.get("/registrations", response_model=RegistrationReviewListResponse)
@@ -54,3 +64,32 @@ async def reject_registration(
         application_id=application_id, admin_id=admin.subject, reason=payload.reason
     )
     return RegistrationReviewResponse.model_validate(result)
+
+
+@router.get("/disputes", response_model=list[DisputeResponse])
+async def list_disputes(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    _admin: AccessTokenClaims = _DISPUTES,
+    use_cases: ContractUseCases = Depends(get_contract_use_cases),
+) -> list[DisputeResponse]:
+    """Open disputes, oldest first."""
+    results = await use_cases.disputes.execute(limit=limit, offset=offset)
+    return [DisputeResponse.model_validate(item) for item in results]
+
+
+@router.post("/disputes/{contract_id}/resolve", response_model=ResolveDisputeResponse)
+async def resolve_dispute(
+    contract_id: uuid.UUID,
+    payload: ResolveDisputeRequest,
+    admin: AccessTokenClaims = _DISPUTES,
+    use_cases: ContractUseCases = Depends(get_contract_use_cases),
+) -> ResolveDisputeResponse:
+    state = await use_cases.resolve.execute(
+        admin_tenant_id=admin.tenant_id,
+        admin_user_id=admin.subject,
+        contract_id=contract_id,
+        outcome=ContractState(payload.outcome),
+        note=payload.note,
+    )
+    return ResolveDisputeResponse(id=contract_id, state=state.value)

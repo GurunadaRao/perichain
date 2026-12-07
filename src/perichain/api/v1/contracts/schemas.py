@@ -96,3 +96,9 @@ class ContractEventListResponse(BaseModel):
 
     items: list[ContractEventResponse]
     chain_valid: bool
+
+
+class DisputeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=3, max_length=256)

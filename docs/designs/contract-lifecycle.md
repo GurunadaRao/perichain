@@ -14,11 +14,24 @@ Cancel is refused once goods are in transit.
 
 As with accept, "who may ship or receive" is enforced in the use case, not by RLS.
 
+## Built: disputes (migration 0007)
+
+| Action | Who | From | To |
+|---|---|---|---|
+| `POST /contracts/{id}/dispute` (reason) | either party | IN_TRANSIT | DISPUTED |
+| `GET /admin/disputes` | platform admin | | |
+| `POST /admin/disputes/{id}/resolve` (outcome, note) | platform admin | DISPUTED | FULFILLED or BREACHED |
+
+The platform can see a contract and its events only after a dispute was raised on
+it. A party cannot cancel a disputed contract. Resolving moves no stock; the
+seller edits the listing if goods come back. Payments and penalties are not applied.
+
+The admin sees the dispute reason. The other party sees that a dispute was raised,
+not the reason text (event payloads are not returned to parties).
+
 ## Not built, needs your decision
 
-1. **Disputes and breach.** If the buyer never confirms, or goods arrive bad, the
-   contract stays IN_TRANSIT. Who may declare a breach, and who resolves it?
-2. **Reservation expiry.** How long may an accepted contract hold stock? Needs a
+1. **Reservation expiry.** How long may an accepted contract hold stock? Needs a
    scheduled worker, which the backend does not have.
-3. **Amendments.** May terms change after acceptance? A quantity change has to
+2. **Amendments.** May terms change after acceptance? A quantity change has to
    re-reserve stock.

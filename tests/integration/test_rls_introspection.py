@@ -64,6 +64,8 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "contracts_participant_select": "SELECT",
         "contracts_participant_update": "UPDATE",
         "contracts_insert": "INSERT",
+        "contracts_platform_select": "SELECT",
+        "contracts_platform_update": "UPDATE",
     },
     "contract_versions": {
         "contract_versions_participant_select": "SELECT",
@@ -72,6 +74,8 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
     "contract_events": {
         "contract_events_participant_select": "SELECT",
         "contract_events_insert": "INSERT",
+        "contract_events_platform_select": "SELECT",
+        "contract_events_platform_insert": "INSERT",
     },
     "reservations": {
         "reservations_participant_select": "SELECT",
@@ -87,7 +91,8 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
 }
 
 # Policies that deliberately expose rows to tenants other than the owner.
-CROSS_TENANT_SELECT = {"match_candidates_select"}
+# The platform_* pair is limited to disputed contracts (see 0007).
+CROSS_TENANT_SELECT = {"match_candidates_select", "contracts_platform_select", "contract_events_platform_select"}
 
 
 async def tables_without_forced_rls(connection: AsyncConnection) -> list[str]:

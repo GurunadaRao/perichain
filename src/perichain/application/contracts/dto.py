@@ -129,6 +129,19 @@ class ContractResult:
 
 
 @dataclass(frozen=True, slots=True)
+class DisputeResult:
+    """An open dispute as the platform admin sees it."""
+
+    id: uuid.UUID
+    buyer_name: str
+    seller_name: str
+    commodity_name: str
+    quantity_kg: float
+    raised_by: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class ContractPage:
     items: tuple[ContractResult, ...]
     total: int

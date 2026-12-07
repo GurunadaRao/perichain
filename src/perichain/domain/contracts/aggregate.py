@@ -243,6 +243,8 @@ class Contract(BaseEntity):
     ) -> ContractEvent:
         """Either party, while the contract is a draft, offered or accepted (state machine decides)."""
         self._party(actor_tenant_id)
+        if self.state is ContractState.DISPUTED:  # a party cannot walk away from a dispute
+            raise InvariantViolationException("A disputed contract is closed by the platform.")
         return self.transition_to(
             ContractState.CANCELLED,
             action="CANCELLED",
@@ -274,6 +276,45 @@ class Contract(BaseEntity):
             actor_tenant_id=actor_tenant_id,
             actor_user_id=actor_user_id,
             head=head,
+        )
+
+    def dispute(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead, reason: str
+    ) -> ContractEvent:
+        """Either party, once the goods have left: they did not arrive, or not as agreed."""
+        self._party(actor_tenant_id)
+        self._require_state(ContractState.IN_TRANSIT)
+        if not reason.strip():
+            raise InvariantViolationException("Say what went wrong.")
+        return self.transition_to(
+            ContractState.DISPUTED,
+            action="DISPUTED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            reason=reason.strip(),
+        )
+
+    def resolve(
+        self,
+        outcome: ContractState,
+        *,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
+        note: str,
+    ) -> ContractEvent:
+        """The platform closes a dispute. Callers must have checked the admin permission."""
+        self._require_state(ContractState.DISPUTED)
+        if outcome not in (ContractState.FULFILLED, ContractState.BREACHED):
+            raise InvariantViolationException("A dispute ends as FULFILLED or BREACHED.")
+        return self.transition_to(
+            outcome,
+            action="RESOLVED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            reason=note,
         )
 
     # ------------------------------------------------------------------

@@ -47,12 +47,14 @@ VALID_CONTRACT_TRANSITIONS: dict[ContractState, frozenset[ContractState]] = {
     ),
     ContractState.ACTIVE: frozenset({ContractState.IN_TRANSIT, ContractState.CANCELLED}),
     ContractState.IN_TRANSIT: frozenset(
-        {ContractState.DELIVERED, ContractState.FULFILLED, ContractState.BREACHED}
+        {ContractState.DELIVERED, ContractState.FULFILLED, ContractState.BREACHED, ContractState.DISPUTED}
     ),
     ContractState.DELIVERED: frozenset(
         {ContractState.SETTLED, ContractState.FULFILLED, ContractState.DISPUTED}
     ),
-    ContractState.DISPUTED: frozenset({ContractState.RESOLVED, ContractState.CANCELLED}),
+    ContractState.DISPUTED: frozenset(
+        {ContractState.RESOLVED, ContractState.CANCELLED, ContractState.FULFILLED, ContractState.BREACHED}
+    ),
     ContractState.RESOLVED: frozenset({ContractState.SETTLED}),
     ContractState.FULFILLED: frozenset(),  # Terminal state
     ContractState.BREACHED: frozenset(),  # Terminal state

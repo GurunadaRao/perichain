@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from tests.integration.test_registration_review_integration import _login, _scalar, _submitted
-from tests.integration.test_registry_integration import _approve_all
+from tests.integration.test_registry_integration import ADMIN_EMAIL, ADMIN_PASSWORD, _approve_all
 
 pytestmark = pytest.mark.integration
 V1 = "/api/v1"
@@ -458,4 +458,48 @@ async def test_shipping_takes_the_stock_once_and_receipt_fulfils(db_env) -> None
     assert (await _act(client, buyer, cid, "receive")).json()["state"] == "FULFILLED"
     events = (await client.get(f"{V1}/contracts/{cid}/events", headers=seller.headers)).json()
     assert [e["action"] for e in events["items"]][-2:] == ["SHIPPED", "RECEIVED"]
+    assert events["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_platform_sees_a_contract_only_once_disputed_and_settles_it(db_env) -> None:
+    client: httpx.AsyncClient = db_env.client
+    w = await _world(db_env, "buyer", "seller", "outsider")
+    buyer, seller, outsider = w["buyer"], w["seller"], w["outsider"]
+    await _stock(client, seller)
+    admin = await _login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+
+    cid = (await _create(client, buyer, seller, "BUYER"))["id"]
+    await _act(client, buyer, cid, "offer")
+    await _act(client, seller, cid, "accept", listing_id=str(seller.listing))
+    await _act(client, seller, cid, "ship")
+
+    async def resolve(headers: dict[str, str], outcome: str = "BREACHED") -> httpx.Response:
+        body = {"outcome": outcome, "note": "Photos show spoilage"}
+        return await client.post(f"{V1}/admin/disputes/{cid}/resolve", json=body, headers=headers)
+
+    # Before a dispute the platform cannot see the contract at all.
+    assert await _count(db_env, "SELECT count(*) FROM contracts", scope="platform") == 0
+    assert (await resolve(admin)).status_code == 404
+
+    assert (await _act(client, outsider, cid, "dispute", reason="not mine")).status_code == 404
+    assert (await _act(client, buyer, cid, "dispute")).status_code == 422  # a reason is required
+    raised = await _act(client, buyer, cid, "dispute", reason="Arrived spoiled")
+    assert raised.status_code == 200 and raised.json()["state"] == "DISPUTED", raised.text
+    assert (await _act(client, seller, cid, "cancel")).status_code >= 400
+
+    assert await _count(db_env, "SELECT count(*) FROM contracts", scope="platform") == 1
+    assert (await client.get(f"{V1}/contracts", headers=admin)).json()["total"] == 0  # not a party
+    open_disputes = (await client.get(f"{V1}/admin/disputes", headers=admin)).json()
+    assert [(d["id"], d["raised_by"], d["reason"]) for d in open_disputes] == [(cid, "BUYER", "Arrived spoiled")]
+    assert (await resolve(seller.headers)).status_code == 403
+
+    done = await resolve(admin)
+    assert done.status_code == 200 and done.json()["state"] == "BREACHED", done.text
+    assert (await resolve(admin, "FULFILLED")).status_code >= 400  # decided once
+    assert (await client.get(f"{V1}/admin/disputes", headers=admin)).json() == []
+    events = (await client.get(f"{V1}/contracts/{cid}/events", headers=seller.headers)).json()
+    assert [(e["action"], e["party"]) for e in events["items"]][-2:] == [
+        ("DISPUTED", "BUYER"), ("RESOLVED", "PLATFORM")
+    ]
     assert events["chain_valid"] is True

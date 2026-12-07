@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Uuid, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.ports.repositories import IContractRepository
@@ -14,6 +14,9 @@ from perichain.domain.contracts.aggregate import Contract, Party
 from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.contracts.terms import ContractTerms, ContractVersion
 from perichain.infrastructure.database.models import ContractModel, ContractVersionModel
+
+_CALLER = cast(func.nullif(func.current_setting("app.tenant_id", True), ""), Uuid)
+_MINE = or_(ContractModel.buyer_tenant_id == _CALLER, ContractModel.seller_tenant_id == _CALLER)
 
 
 def terms_to_json(terms: ContractTerms) -> dict[str, Any]:
@@ -114,17 +117,27 @@ class SQLAlchemyContractRepository(IContractRepository):
     async def list_for_participant(
         self, *, limit: int, offset: int, state: ContractState | None = None
     ) -> list[Contract]:
-        statement = select(ContractModel).order_by(ContractModel.created_at.desc(), ContractModel.id)
+        statement = select(ContractModel).where(_MINE).order_by(ContractModel.created_at.desc(), ContractModel.id)
         if state is not None:
             statement = statement.where(ContractModel.state == state.value)
         rows = (await self._session.execute(statement.limit(limit).offset(offset))).scalars().all()
         return [_to_domain(row) for row in rows]
 
     async def count_for_participant(self, *, state: ContractState | None = None) -> int:
-        statement = select(func.count()).select_from(ContractModel)
+        statement = select(func.count()).select_from(ContractModel).where(_MINE)
         if state is not None:
             statement = statement.where(ContractModel.state == state.value)
         return int((await self._session.execute(statement)).scalar_one())
+
+    async def list_disputed(self, *, limit: int, offset: int) -> list[Contract]:
+        """Open disputes, oldest first. Only the platform scope sees other tenants' rows."""
+        statement = (
+            select(ContractModel)
+            .where(ContractModel.state == ContractState.DISPUTED.value)
+            .order_by(ContractModel.disputed_at, ContractModel.id)
+        )
+        rows = (await self._session.execute(statement.limit(limit).offset(offset))).scalars().all()
+        return [_to_domain(row) for row in rows]
 
     async def save(self, contract: Contract) -> None:
         row = await self._session.get(ContractModel, contract.id)
@@ -173,4 +186,6 @@ class SQLAlchemyContractRepository(IContractRepository):
             row.locked_listing_id = contract.locked_listing_id
             row.locked_at = contract.locked_at
             row.updated_at = contract.updated_at
+            if contract.state is ContractState.DISPUTED and row.disputed_at is None:
+                row.disputed_at = contract.updated_at  # opens the row to the platform scope
         await self._session.flush()

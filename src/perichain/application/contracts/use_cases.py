@@ -10,6 +10,7 @@ from perichain.application.contracts.dto import (
     ContractPage,
     ContractResult,
     CreateContractCommand,
+    DisputeResult,
     to_domain_terms,
 )
 from perichain.application.ports.inventory import IInventoryLockPort
@@ -99,6 +100,11 @@ class CreateContractUseCase:
             contract.created(actor_user_id=actor_user_id, head=await self._events.head(contract.id))
         )
         return ContractResult.from_entity(contract, tenant_id)
+
+
+def _party_label(contract: Contract, tenant_id: uuid.UUID) -> str:
+    party = contract.party_of(tenant_id)
+    return party.value if party else "PLATFORM"
 
 
 class _ActionUseCase:
@@ -331,6 +337,84 @@ class ReceiveContractUseCase(_ActionUseCase):
         )
 
 
+class DisputeContractUseCase(_ActionUseCase):
+    """Either party reports that a shipment went wrong; the platform decides."""
+
+    async def execute(
+        self, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, contract_id: uuid.UUID, reason: str
+    ) -> ContractResult:
+        async def act(contract: Contract, _party: Party) -> ContractEvent:
+            return contract.dispute(
+                actor_tenant_id=tenant_id,
+                actor_user_id=actor_user_id,
+                head=await self._events.head(contract.id),
+                reason=reason,
+            )
+
+        return await self._run(
+            tenant_id=tenant_id,
+            contract_id=contract_id,
+            already=lambda c, _p: c.state is ContractState.DISPUTED,
+            act=act,
+        )
+
+
+class ListDisputesUseCase:
+    """Platform admin: open disputes with the reason each was raised."""
+
+    def __init__(self, *, contracts: IContractRepository, events: IContractEventLog) -> None:
+        self._contracts = contracts
+        self._events = events
+
+    async def execute(self, *, limit: int, offset: int) -> list[DisputeResult]:
+        _validate_pagination(limit, offset)
+        results = []
+        # ponytail: one event query per dispute (at most 100); join if disputes ever pile up.
+        for contract in await self._contracts.list_disputed(limit=limit, offset=offset):
+            raised = [e for e in await self._events.list_for_contract(contract.id) if e.action == "DISPUTED"]
+            results.append(
+                DisputeResult(
+                    id=contract.id,
+                    buyer_name=contract.buyer_name,
+                    seller_name=contract.seller_name,
+                    commodity_name=contract.active_terms.commodity_name,
+                    quantity_kg=float(contract.active_terms.quantity_kg),
+                    raised_by=_party_label(contract, raised[-1].actor_tenant_id),
+                    reason=str(raised[-1].payload.get("reason", "")),
+                )
+            )
+        return results
+
+
+class ResolveDisputeUseCase:
+    def __init__(self, *, contracts: IContractRepository, events: IContractEventLog) -> None:
+        self._contracts = contracts
+        self._events = events
+
+    async def execute(
+        self,
+        *,
+        admin_tenant_id: uuid.UUID,
+        admin_user_id: uuid.UUID,
+        contract_id: uuid.UUID,
+        outcome: ContractState,
+        note: str,
+    ) -> ContractState:
+        contract = await self._contracts.get_for_update_participant(contract_id)
+        if contract is None:  # unknown, or never disputed and so invisible to the platform
+            raise EntityNotFoundException("Contract", contract_id)
+        event = contract.resolve(
+            outcome,
+            actor_tenant_id=admin_tenant_id,
+            actor_user_id=admin_user_id,
+            head=await self._events.head(contract.id),
+            note=note,
+        )
+        await self._events.append(event)
+        await self._contracts.save(contract)
+        return contract.state
+
+
 class GetContractUseCase:
     def __init__(self, *, contracts: IContractRepository) -> None:
         self._contracts = contracts
@@ -375,7 +459,7 @@ class ListContractEventsUseCase:
                 ContractEventView(
                     seq=event.seq,
                     action=event.action,
-                    party=(contract.party_of(event.actor_tenant_id) or Party.BUYER).value,
+                    party=_party_label(contract, event.actor_tenant_id),
                     occurred_at=event.occurred_at,
                     version=version if isinstance(version, int) else None,
                     state=state if isinstance(state, str) else None,
@@ -388,6 +472,9 @@ __all__ = [
     "AcceptContractUseCase",
     "CancelContractUseCase",
     "CreateContractUseCase",
+    "DisputeContractUseCase",
+    "ListDisputesUseCase",
+    "ResolveDisputeUseCase",
     "GetContractUseCase",
     "ListContractEventsUseCase",
     "ListContractsUseCase",
