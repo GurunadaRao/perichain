@@ -25,6 +25,15 @@ _PROFILE_WEIGHTS: Mapping[str, tuple[float, float, float]] = {
 _DEFAULT_WEIGHTS = (0.50, 0.25, 0.25)
 _WEIGHT_TOLERANCE = 1e-9
 
+#: Listable products. A capability/interest vector is one-hot over this tuple, so a
+#: request's ``interest_vector`` must have ``len(PRODUCT_CATEGORIES)`` entries.
+PRODUCT_CATEGORIES: tuple[str, ...] = ("STRAWBERRY", "GRAIN", "PULSE", "VEGETABLE", "FRUIT", "DAIRY")
+
+
+def category_vector(category: str) -> tuple[float, ...]:
+    key = category.strip().upper()
+    return tuple(1.0 if name == key else 0.0 for name in PRODUCT_CATEGORIES)
+
 
 def _validate_non_negative(name: str, value: float) -> None:
     if not math.isfinite(value) or value < 0:

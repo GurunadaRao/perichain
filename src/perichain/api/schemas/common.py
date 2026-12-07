@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -15,7 +15,7 @@ class ErrorBody(BaseModel):
     code: str
     message: str
     correlation_id: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     details: list[ErrorDetail] = Field(default_factory=list)
 
 

@@ -21,6 +21,13 @@ RATE_LIMIT_REJECTIONS_TOTAL = Counter(
 )
 
 
+RATE_LIMITER_FALLBACK_TOTAL = Counter(
+    "perichain_rate_limiter_fallback_total",
+    "Requests handled while the primary rate limiter was unavailable.",
+    ["bucket", "mode"],  # mode: local_limit (auth, enforced) | fail_open (other)
+)
+
+
 def observe_http_request(method: str, route: str, status_code: int, duration_seconds: float) -> None:
     HTTP_REQUESTS_TOTAL.labels(method=method, route=route, status=str(status_code)).inc()
     HTTP_REQUEST_DURATION_SECONDS.labels(method=method, route=route).observe(duration_seconds)

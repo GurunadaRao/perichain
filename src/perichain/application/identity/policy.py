@@ -19,3 +19,7 @@ class IdentityPolicy:
     otp_resend_window_seconds: int
     login_max_attempts: int
     login_lock_minutes: int
+    # Per-email ceiling across ALL clients, as a multiple of login_max_attempts. The
+    # per-(client, email) limit stops one attacker; this one stops distributed guessing
+    # without letting a single attacker lock the real user out (they only lock themselves).
+    login_global_multiplier: int = 5

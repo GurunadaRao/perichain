@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 
 from perichain.domain.common.entity import BaseEntity
@@ -74,14 +74,14 @@ class Tenant(BaseEntity):
 
         TenantStateMachine.validate_status(self.status, TenantStatus.SUSPENDED)
         self.status = TenantStatus.SUSPENDED
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
 
     def activate(self) -> None:
         from perichain.domain.identity.state_machine import TenantStateMachine
 
         TenantStateMachine.validate_status(self.status, TenantStatus.ACTIVE)
         self.status = TenantStatus.ACTIVE
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
 
 
 @dataclass(kw_only=True)
@@ -122,7 +122,7 @@ class User(BaseEntity):
         phone_number: PhoneNumber,
         country: str,
         role: UserRole,
-    ) -> "User":
+    ) -> User:
         """Factory enforcing the self-registration role allowlist (deny by default)."""
         if role not in SELF_REGISTRATION_ALLOWED_ROLES:
             raise InvariantViolationException(
@@ -151,6 +151,19 @@ class User(BaseEntity):
 
     def verify_email(self) -> None:
         self.is_email_verified = True
+
+    def reset_phone_verification(self) -> None:
+        self.is_phone_verified = False
+        if self.verification_status == UserVerificationStatus.PHONE_VERIFIED:
+            self.verification_status = UserVerificationStatus.PENDING
+        self.updated_at = datetime.now(UTC)
+
+    def change_phone(self, phone: PhoneNumber) -> None:
+        """A different number is unverified until its own OTP succeeds."""
+        if phone == self.phone_number:
+            return
+        self.phone_number = phone
+        self.reset_phone_verification()
 
     def verify_phone(self) -> None:
         self.is_phone_verified = True
@@ -181,21 +194,21 @@ class User(BaseEntity):
 
         UserStateMachine.validate_status(self.status, UserStatus.ACTIVE)
         self.status = UserStatus.ACTIVE
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
 
     def suspend(self) -> None:
         from perichain.domain.identity.state_machine import UserStateMachine
 
         UserStateMachine.validate_status(self.status, UserStatus.SUSPENDED)
         self.status = UserStatus.SUSPENDED
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
 
     def deactivate(self) -> None:
         from perichain.domain.identity.state_machine import UserStateMachine
 
         UserStateMachine.validate_status(self.status, UserStatus.DEACTIVATED)
         self.status = UserStatus.DEACTIVATED
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
 
     def ensure_can_authenticate(self, now: datetime | None = None) -> None:
         """Guard invoked by the authentication use case before token issuance."""
@@ -205,11 +218,11 @@ class User(BaseEntity):
             raise UnverifiedAccountException()
         if self.verification_status == UserVerificationStatus.REJECTED:
             raise UnverifiedAccountException()
-        if self.locked_until and self.locked_until > (now or datetime.now(timezone.utc)):
+        if self.locked_until and self.locked_until > (now or datetime.now(UTC)):
             raise AccountSuspendedException()
 
     def record_failed_login(self, max_attempts: int, lock_minutes: int, now: datetime | None = None) -> None:
-        current = now or datetime.now(timezone.utc)
+        current = now or datetime.now(UTC)
         self.failed_login_attempts += 1
         if self.failed_login_attempts >= max_attempts:
             self.locked_until = current + timedelta(minutes=lock_minutes)
@@ -218,4 +231,4 @@ class User(BaseEntity):
     def record_successful_login(self) -> None:
         self.failed_login_attempts = 0
         self.locked_until = None
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)

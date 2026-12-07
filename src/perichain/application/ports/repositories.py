@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
+from perichain.domain.catalog.models import CounterpartyCandidate
 from perichain.domain.contracts.aggregate import Contract
+from perichain.domain.contracts.events import ContractEvent, EventHead
 from perichain.domain.contracts.network_post import NetworkPost
 from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.identity.models import Tenant, User
-from perichain.domain.identity.value_objects import EmailAddress
+from perichain.domain.identity.registration import RegistrationApplication
+from perichain.domain.identity.value_objects import EmailAddress, PhoneNumber
+from perichain.domain.registry.listing import Listing
+from perichain.domain.registry.profile import BusinessProfile
 
 
 class ITenantReader(Protocol):
@@ -37,6 +44,10 @@ class IUserReader(Protocol):
 
     async def email_exists(self, email: EmailAddress) -> bool: ...
 
+    async def phone_exists(self, phone: PhoneNumber, *, excluding_user_id: uuid.UUID | None = None) -> bool:
+        """Global check (like ``email_exists``); needs system scope to see every tenant."""
+        ...
+
     async def list_for_tenant(self, tenant_id: uuid.UUID, *, limit: int, offset: int) -> list[User]: ...
 
     async def count_for_tenant(self, tenant_id: uuid.UUID) -> int: ...
@@ -50,40 +61,99 @@ class IUserRepository(IUserReader, IUserWriter, Protocol):
     """Port for user persistence with mandatory tenant isolation."""
 
 
+class IRegistrationApplicationRepository(Protocol):
+    """One onboarding application per user, tenant-scoped like every other table."""
+
+    async def get_for_user(
+        self, tenant_id: uuid.UUID, user_id: uuid.UUID
+    ) -> RegistrationApplication | None: ...
+
+    async def save(self, application: RegistrationApplication) -> None: ...
+
+    # Review queue: platform scope only (RLS hides other tenants' rows from anyone else).
+    async def get_by_id(self, application_id: uuid.UUID) -> RegistrationApplication | None: ...
+
+    async def list_submitted(
+        self, *, limit: int, offset: int
+    ) -> tuple[list[RegistrationApplication], int]: ...
+
+
+class IBusinessProfileRepository(Protocol):
+    async def get_for_tenant(self, tenant_id: uuid.UUID) -> BusinessProfile | None: ...
+
+    async def save(self, profile: BusinessProfile) -> None: ...
+
+
+class IListingRepository(Protocol):
+    """Tenant-private stock; one listing per product category."""
+
+    async def list_for_tenant(self, tenant_id: uuid.UUID) -> list[Listing]: ...
+
+    async def get_by_category(self, tenant_id: uuid.UUID, category: str) -> Listing | None: ...
+
+    async def save(self, listing: Listing) -> None: ...
+
+
+class ICandidateProjection(Protocol):
+    """Write side of the public search projection (one tenant's rows at a time)."""
+
+    async def replace_for_tenant(
+        self, tenant_id: uuid.UUID, candidates: Sequence[CounterpartyCandidate]
+    ) -> None: ...
+
+
 class IContractWriter(Protocol):
     async def save(self, contract: Contract) -> None: ...
 
 
 class IContractReader(Protocol):
-    """Read side; every query is scoped to the authenticated tenant."""
+    """Read side. There is no tenant argument on purpose: row-level security returns only
+    contracts the current tenant is a party to, and a stranger's id reads as "not found"."""
 
-    async def get_by_id(self, tenant_id: uuid.UUID, contract_id: uuid.UUID) -> Contract | None: ...
+    async def get_for_participant(self, contract_id: uuid.UUID) -> Contract | None: ...
 
-    async def get_for_update(self, tenant_id: uuid.UUID, contract_id: uuid.UUID) -> Contract | None:
-        """Locks the aggregate row for the duration of the current transaction."""
+    async def get_for_update_participant(self, contract_id: uuid.UUID) -> Contract | None:
+        """Locks the contract row for the transaction; ``None`` if absent or not ours."""
         ...
 
     async def list_for_participant(
-        self,
-        tenant_id: uuid.UUID,
-        participant_id: uuid.UUID,
-        *,
-        limit: int,
-        offset: int,
-        state: ContractState | None = None,
+        self, *, limit: int, offset: int, state: ContractState | None = None
     ) -> list[Contract]: ...
 
-    async def count_for_participant(
-        self,
-        tenant_id: uuid.UUID,
-        participant_id: uuid.UUID,
-        *,
-        state: ContractState | None = None,
-    ) -> int: ...
+    async def count_for_participant(self, *, state: ContractState | None = None) -> int: ...
 
 
 class IContractRepository(IContractReader, IContractWriter, Protocol):
-    """Port for supply contract management with mandatory tenant scoping."""
+    """Port for supply contracts shared by two tenants."""
+
+
+class IContractEventLog(Protocol):
+    """Per-contract hash chain. Append-only; both parties can read it."""
+
+    async def head(self, contract_id: uuid.UUID) -> EventHead:
+        """Current end of the chain. Call only while holding the contract row lock."""
+        ...
+
+    async def append(self, event: ContractEvent) -> None: ...
+
+    async def list_for_contract(self, contract_id: uuid.UUID) -> list[ContractEvent]:
+        """Ordered by ``seq``."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PublicBusiness:
+    """What any tenant may know about another verified business."""
+
+    tenant_id: uuid.UUID
+    profile_id: uuid.UUID
+    legal_name: str
+
+
+class IPublicDirectory(Protocol):
+    """Reads the public search projection only (never a tenant-private table)."""
+
+    async def find_by_profile(self, profile_id: uuid.UUID) -> PublicBusiness | None: ...
 
 
 class INetworkPostWriter(Protocol):

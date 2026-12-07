@@ -5,8 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from perichain.domain.contracts.aggregate import Contract
-from perichain.domain.contracts.state_machine import ContractState
+from perichain.domain.contracts.aggregate import Contract, Party
 from perichain.domain.contracts.terms import ContractTerms
 
 
@@ -33,24 +32,19 @@ class ContractTermsCommand:
 
 @dataclass(frozen=True, slots=True)
 class CreateContractCommand:
-    seller_id: uuid.UUID
+    """``my_role`` is what the creator is in this deal; the counterparty is the other role."""
+
+    my_role: Party
+    counterparty_profile_id: uuid.UUID
     terms: ContractTermsCommand
 
 
 @dataclass(frozen=True, slots=True)
-class AcceptContractCommand:
-    batch_id: uuid.UUID
+class ContractActionCommand:
+    """Offer, accept, reject or cancel. ``listing_id`` is only for a seller, who names the
+    listing to reserve (when offering its own draft, or accepting a buyer's offer)."""
 
-
-@dataclass(frozen=True, slots=True)
-class AmendContractCommand:
-    terms: ContractTermsCommand
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
-class TransitionContractCommand:
-    target_state: ContractState
+    listing_id: uuid.UUID | None = None
     reason: str | None = None
 
 
@@ -73,7 +67,7 @@ class ContractTermsResult:
     penalty_per_excursion_hour: float
 
     @classmethod
-    def from_terms(cls, terms: ContractTerms) -> "ContractTermsResult":
+    def from_terms(cls, terms: ContractTerms) -> ContractTermsResult:
         return cls(
             commodity_name=terms.commodity_name,
             quantity_kg=float(terms.quantity_kg),
@@ -95,33 +89,39 @@ class ContractTermsResult:
 
 @dataclass(frozen=True, slots=True)
 class ContractResult:
+    """A contract as one party sees it. The counterparty's private ids are left out."""
+
     id: uuid.UUID
-    tenant_id: uuid.UUID
-    buyer_id: uuid.UUID
-    seller_id: uuid.UUID
+    buyer_tenant_id: uuid.UUID
+    seller_tenant_id: uuid.UUID
+    buyer_name: str
+    seller_name: str
+    initiated_by: str
+    my_role: str
     state: str
     current_version: int
-    pending_version: int | None
     terms: ContractTermsResult
-    locked_batch_id: uuid.UUID | None
+    locked_listing_id: uuid.UUID | None  # the seller's own listing; hidden from the buyer
     locked_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
     @classmethod
-    def from_entity(cls, contract: Contract) -> "ContractResult":
+    def from_entity(cls, contract: Contract, viewer_tenant_id: uuid.UUID) -> ContractResult:
+        role = contract.party_of(viewer_tenant_id)
+        assert role is not None, "callers check participation first"
         return cls(
             id=contract.id,
-            tenant_id=contract.tenant_id,
-            buyer_id=contract.buyer_id,
-            seller_id=contract.seller_id,
+            buyer_tenant_id=contract.buyer_tenant_id,
+            seller_tenant_id=contract.seller_tenant_id,
+            buyer_name=contract.buyer_name,
+            seller_name=contract.seller_name,
+            initiated_by=contract.initiated_by.value,
+            my_role=role.value,
             state=contract.state.value,
             current_version=contract.current_version,
-            pending_version=next(
-                (v.version_number for v in contract.versions if v.status == "PENDING"), None
-            ),
             terms=ContractTermsResult.from_terms(contract.active_terms),
-            locked_batch_id=contract.locked_batch_id,
+            locked_listing_id=contract.locked_listing_id if role is Party.SELLER else None,
             locked_at=contract.locked_at,
             created_at=contract.created_at,
             updated_at=contract.updated_at,
@@ -134,6 +134,24 @@ class ContractPage:
     total: int
     limit: int
     offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class ContractEventView:
+    """Allow-list of an event for the API: no user ids, correlation ids or raw payload."""
+
+    seq: int
+    action: str
+    party: str  # BUYER or SELLER, never a tenant or user id
+    occurred_at: datetime | None
+    version: int | None
+    state: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ContractEventList:
+    items: tuple[ContractEventView, ...]
+    chain_valid: bool
 
 
 def to_domain_terms(command: ContractTermsCommand) -> ContractTerms:

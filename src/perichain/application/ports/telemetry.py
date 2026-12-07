@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Protocol
+
 from perichain.domain.telemetry.event import TelemetryEvent
 from perichain.domain.telemetry.excursion import Excursion
 

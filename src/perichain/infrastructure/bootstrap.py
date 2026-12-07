@@ -8,26 +8,50 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.identity.policy import IdentityPolicy
 from perichain.application.matching.policy import MatchingPolicy
-from perichain.application.ports.matching import ICounterpartySearchPort
+from perichain.application.ports.geocoding import IGeocoder
 from perichain.application.ports.identity import (
     IAuditSink,
     ICacheService,
     IOTPChallengeStore,
     IOTPVerificationService,
     IPasswordHasher,
+    ISecurityEvents,
     ITokenService,
 )
+from perichain.application.ports.inventory import IInventoryLockPort
+from perichain.application.ports.matching import ICounterpartySearchPort
 from perichain.application.ports.rate_limiting import IRateLimiter
-from perichain.application.ports.repositories import ITenantRepository, IUserRepository
+from perichain.application.ports.repositories import (
+    IBusinessProfileRepository,
+    ICandidateProjection,
+    IContractEventLog,
+    IContractRepository,
+    IListingRepository,
+    IPublicDirectory,
+    IRegistrationApplicationRepository,
+    ITenantRepository,
+    IUserRepository,
+)
 from perichain.infrastructure.cache.cache import InMemoryCache, RedisCache
 from perichain.infrastructure.cache.rate_limiter import InMemoryRateLimiter, RedisRateLimiter
-from perichain.infrastructure.config import Settings, settings as global_settings
+from perichain.infrastructure.config import Settings
+from perichain.infrastructure.config import settings as global_settings
 from perichain.infrastructure.geo.candidates import (
     InMemoryCounterpartySearch,
+    SQLAlchemyCandidateProjection,
     SQLAlchemyCounterpartySearch,
+    SQLAlchemyPublicDirectory,
+)
+from perichain.infrastructure.geo.pin_centroids import PinCentroidGeocoder
+from perichain.infrastructure.observability.security_events import (
+    RecordingSecurityEvents,
+    StructlogSecurityEvents,
 )
 from perichain.infrastructure.persistence.audit_sinks import InMemoryAuditSink, SQLAlchemyAuditSink
 from perichain.infrastructure.persistence.in_memory_repositories import (
+    InMemoryBusinessProfileRepository,
+    InMemoryListingRepository,
+    InMemoryRegistrationApplicationRepository,
     InMemoryTenantRepository,
     InMemoryUserRepository,
 )
@@ -35,7 +59,15 @@ from perichain.infrastructure.persistence.otp_challenge_store import (
     InMemoryOTPChallengeStore,
     RedisOTPChallengeStore,
 )
+from perichain.infrastructure.persistence.sqlalchemy_contract_events import (
+    SQLAlchemyContractEventLog,
+)
+from perichain.infrastructure.persistence.sqlalchemy_contracts import SQLAlchemyContractRepository
+from perichain.infrastructure.persistence.sqlalchemy_inventory import SQLAlchemyInventoryLock
 from perichain.infrastructure.persistence.sqlalchemy_repositories import (
+    SQLAlchemyBusinessProfileRepository,
+    SQLAlchemyListingRepository,
+    SQLAlchemyRegistrationApplicationRepository,
     SQLAlchemyTenantRepository,
     SQLAlchemyUserRepository,
 )
@@ -62,9 +94,21 @@ class AppServices:
     challenge_store: IOTPChallengeStore
     user_repository_factory: Callable[[AsyncSession], IUserRepository]
     tenant_repository_factory: Callable[[AsyncSession], ITenantRepository]
+    registration_repository_factory: Callable[[AsyncSession], IRegistrationApplicationRepository]
+    profile_repository_factory: Callable[[AsyncSession], IBusinessProfileRepository]
     audit_factory: Callable[[AsyncSession], IAuditSink]
     counterparty_search_factory: Callable[[AsyncSession], ICounterpartySearchPort]
+    listing_repository_factory: Callable[[AsyncSession], IListingRepository]
+    candidate_projection_factory: Callable[[AsyncSession], ICandidateProjection]
+    # Contracts have one implementation (PostgreSQL, where RLS decides who sees what); the
+    # in-memory wiring points at the same classes and is not used to run contract flows.
+    contract_repository_factory: Callable[[AsyncSession], IContractRepository]
+    contract_event_factory: Callable[[AsyncSession], IContractEventLog]
+    inventory_factory: Callable[[AsyncSession], IInventoryLockPort]
+    directory_factory: Callable[[AsyncSession], IPublicDirectory]
+    geocoder: IGeocoder
     matching_policy: MatchingPolicy
+    security_events: ISecurityEvents
     # In-memory adapters must not open a database connection on request startup.
     uses_database: bool
 
@@ -98,6 +142,7 @@ def _build_token_service(secret: str, settings: Settings, cache: ICacheService) 
             audience=settings.JWT_AUDIENCE,
             access_token_expire_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
             refresh_token_expire_days=settings.REFRESH_TOKEN_EXPIRE_DAYS,
+            previous_secrets=(settings.SECRET_KEY_PREVIOUS,) if settings.SECRET_KEY_PREVIOUS else (),
         ),
         cache=cache,
     )
@@ -111,9 +156,10 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
     cache = RedisCache(cfg.REDIS_URL)
     rate_limiter = RedisRateLimiter(cfg.REDIS_URL)
     otp_service: IOTPVerificationService
-    if cfg.is_production:
+    otp_key = cfg.OTP_HMAC_KEY or secret  # dedicated key is mandatory when hardened
+    if cfg.is_hardened:  # staging is validated and wired like production
         otp_service = TwilioOTPVerificationService(
-            secret=secret,
+            secret=otp_key,
             code_length=cfg.OTP_CODE_LENGTH,
             config=TwilioConfig(
                 account_sid=cfg.TWILIO_ACCOUNT_SID,
@@ -122,12 +168,12 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
             ),
         )
     else:
-        otp_service = MockOTPVerificationService(secret=secret, code_length=cfg.OTP_CODE_LENGTH)
+        otp_service = MockOTPVerificationService(secret=otp_key, code_length=cfg.OTP_CODE_LENGTH)
 
     return AppServices(
         settings=cfg,
         policy=_policy_from(cfg),
-        password_hasher=Argon2idPasswordHasher(),
+        password_hasher=Argon2idPasswordHasher(max_concurrency=cfg.ARGON2_MAX_CONCURRENCY),
         token_service=_build_token_service(secret, cfg, cache),
         otp_service=otp_service,
         cache=cache,
@@ -135,9 +181,19 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
         challenge_store=RedisOTPChallengeStore(cache),
         user_repository_factory=SQLAlchemyUserRepository,
         tenant_repository_factory=SQLAlchemyTenantRepository,
+        registration_repository_factory=SQLAlchemyRegistrationApplicationRepository,
+        profile_repository_factory=SQLAlchemyBusinessProfileRepository,
         audit_factory=SQLAlchemyAuditSink,
         counterparty_search_factory=SQLAlchemyCounterpartySearch,
+        listing_repository_factory=SQLAlchemyListingRepository,
+        candidate_projection_factory=SQLAlchemyCandidateProjection,
+        contract_repository_factory=SQLAlchemyContractRepository,
+        contract_event_factory=SQLAlchemyContractEventLog,
+        inventory_factory=SQLAlchemyInventoryLock,
+        directory_factory=SQLAlchemyPublicDirectory,
+        geocoder=PinCentroidGeocoder(),
         matching_policy=MatchingPolicy(),
+        security_events=StructlogSecurityEvents(),
         uses_database=True,
     )
 
@@ -153,8 +209,11 @@ def build_in_memory_services(
     rate_limiter = InMemoryRateLimiter()
     users = InMemoryUserRepository()
     tenants = InMemoryTenantRepository()
+    applications = InMemoryRegistrationApplicationRepository()
+    profiles = InMemoryBusinessProfileRepository()
     audit = InMemoryAuditSink()
     candidates = InMemoryCounterpartySearch()
+    listings = InMemoryListingRepository()
     otp_service: IOTPVerificationService = MockOTPVerificationService(
         secret=secret, code_length=cfg.OTP_CODE_LENGTH
     )
@@ -162,7 +221,7 @@ def build_in_memory_services(
     return AppServices(
         settings=cfg,
         policy=_policy_from(cfg),
-        password_hasher=Argon2idPasswordHasher(),
+        password_hasher=Argon2idPasswordHasher(max_concurrency=cfg.ARGON2_MAX_CONCURRENCY),
         token_service=_build_token_service(secret, cfg, cache),
         otp_service=otp_service,
         cache=cache,
@@ -170,8 +229,18 @@ def build_in_memory_services(
         challenge_store=InMemoryOTPChallengeStore(),
         user_repository_factory=lambda _session: users,
         tenant_repository_factory=lambda _session: tenants,
+        registration_repository_factory=lambda _session: applications,
+        profile_repository_factory=lambda _session: profiles,
         audit_factory=lambda _session: audit,
         counterparty_search_factory=lambda _session: candidates,
+        listing_repository_factory=lambda _session: listings,
+        candidate_projection_factory=lambda _session: candidates,
+        contract_repository_factory=SQLAlchemyContractRepository,
+        contract_event_factory=SQLAlchemyContractEventLog,
+        inventory_factory=SQLAlchemyInventoryLock,
+        directory_factory=SQLAlchemyPublicDirectory,
+        geocoder=PinCentroidGeocoder(),
         matching_policy=MatchingPolicy(),
+        security_events=RecordingSecurityEvents(),
         uses_database=False,
     )

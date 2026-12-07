@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     DateTime,
@@ -14,12 +12,10 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
-    event as sa_event,
 )
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import insert as sa_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, insert as sa_insert
+from sqlalchemy.orm import Mapped, mapped_column
 
 from perichain.application.ports.telemetry import ITelemetryIngestionPort
 from perichain.domain.telemetry.event import TelemetryEvent
@@ -55,7 +51,7 @@ class TelemetryEventModel(Base, TenantScopedMixin):
     )
     temperature_c: Mapped[float] = mapped_column(Float, nullable=False)
     humidity_rh: Mapped[float] = mapped_column(Float, nullable=False)
-    battery_percent: Mapped[Optional[float]] = mapped_column(
+    battery_percent: Mapped[float | None] = mapped_column(
         Float, nullable=True, default=100.0
     )
     source: Mapped[str] = mapped_column(
@@ -97,7 +93,7 @@ def _model_to_domain(row: TelemetryEventModel) -> TelemetryEvent:
         recorded_at=(
             row.recorded_at
             if row.recorded_at.tzinfo
-            else row.recorded_at.replace(tzinfo=timezone.utc)
+            else row.recorded_at.replace(tzinfo=UTC)
         ),
         temperature_c=row.temperature_c,
         humidity_rh=row.humidity_rh,
@@ -153,7 +149,7 @@ class SQLAlchemyTelemetryRepository(ITelemetryIngestionPort):
             False if a conflict occurred (duplicate event).
         """
         # Compute the deterministic deduplication key (same as use case layer)
-        dedup_raw = f"{event.device_id}:{event.recorded_at.astimezone(timezone.utc).isoformat()}"
+        dedup_raw = f"{event.device_id}:{event.recorded_at.astimezone(UTC).isoformat()}"
         dedup_hash = hashlib.sha256(dedup_raw.encode("utf-8")).hexdigest()
 
         # Upsert: insert with ON CONFLICT DO NOTHING on the unique constraint.
@@ -219,7 +215,7 @@ class SQLAlchemyTelemetryRepository(ITelemetryIngestionPort):
         # which triggers the ON CONFLICT DO NOTHING behavior.
         values_list = []
         for event in events:
-            dedup_raw = f"{event.device_id}:{event.recorded_at.astimezone(timezone.utc).isoformat()}"
+            dedup_raw = f"{event.device_id}:{event.recorded_at.astimezone(UTC).isoformat()}"
             values_list.append(
                 {
                     "id": event.id,

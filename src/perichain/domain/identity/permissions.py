@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum
-from typing import Mapping
 
 from perichain.domain.identity.models import UserRole
 
@@ -19,16 +19,26 @@ class Permission(str, Enum):
     CONTRACTS_READ = "CONTRACTS_READ"
     CONTRACTS_WRITE = "CONTRACTS_WRITE"
     MATCH_EXECUTE = "MATCH_EXECUTE"
+    ONBOARDING_SUBMIT = "ONBOARDING_SUBMIT"
+    REGISTRY_MANAGE = "REGISTRY_MANAGE"  # own profile location and listings
+    REGISTRATION_REVIEW = "REGISTRATION_REVIEW"  # PLATFORM_ADMIN only (holds every permission)
 
+
+#: All a not-yet-approved user's token carries: verify contacts and complete onboarding.
+ONBOARDING_PERMISSIONS: frozenset[Permission] = frozenset(
+    {Permission.OTP_MANAGE, Permission.ONBOARDING_SUBMIT}
+)
 
 _TENANT_MEMBER_PERMISSIONS: frozenset[Permission] = frozenset(
     {
+        Permission.ONBOARDING_SUBMIT,
         Permission.PROFILE_READ,
         Permission.USERS_READ,
         Permission.OTP_MANAGE,
         Permission.CONTRACTS_READ,
         Permission.CONTRACTS_WRITE,
         Permission.MATCH_EXECUTE,
+        Permission.REGISTRY_MANAGE,
     }
 )
 

@@ -1,20 +1,29 @@
 from __future__ import annotations
 
 from perichain.application.identity.audit import record_audit_event
-from perichain.application.identity.dto import RegisterUserCommand, RegisteredUser
+from perichain.application.identity.dto import RegisteredUser, RegisterUserCommand
 from perichain.application.ports.identity import IAuditSink, IPasswordHasher
-from perichain.application.ports.repositories import ITenantRepository, IUserRepository
+from perichain.application.ports.repositories import (
+    IRegistrationApplicationRepository,
+    ITenantRepository,
+    IUserRepository,
+)
 from perichain.domain.common.events import AuditAction
-from perichain.domain.common.exceptions import RegistrationRejectedException
 from perichain.domain.identity.models import Tenant, User
+from perichain.domain.identity.registration import RegistrationApplication
 from perichain.domain.identity.value_objects import EmailAddress, PhoneNumber
 
 
 class RegisterUserUseCase:
-    """Creates a tenant and its first verified-pending user.
+    """Creates a tenant, its first user (pending approval) and the onboarding application.
 
     SRP: orchestrates registration only. All validation lives in domain value
     objects/entities; persistence is delegated to ports; no framework types appear.
+
+    Enumeration parity: a taken email or phone returns exactly what success returns
+    (same status, same body shape) and runs the same code path, including the password
+    hash. Nothing is stored and nothing is sent to a contact that already belongs to
+    another account. The legitimate owner uses login or OTP resend instead.
     """
 
     def __init__(
@@ -22,11 +31,13 @@ class RegisterUserUseCase:
         *,
         users: IUserRepository,
         tenants: ITenantRepository,
+        applications: IRegistrationApplicationRepository,
         hasher: IPasswordHasher,
         audit: IAuditSink,
     ) -> None:
         self._users = users
         self._tenants = tenants
+        self._applications = applications
         self._hasher = hasher
         self._audit = audit
 
@@ -35,11 +46,12 @@ class RegisterUserUseCase:
         email = EmailAddress(command.email)
         phone = PhoneNumber(command.phone_number)
 
-        # Non-enumerable rejection: identical response for any collision.
-        if await self._users.email_exists(email):
-            raise RegistrationRejectedException()
+        # Hash before any existence check so a taken contact costs the same CPU time as
+        # a new one. The digest is discarded when nothing is created.
+        digest = await self._hasher.ahash(command.password)
 
-        digest = self._hasher.hash(command.password)
+        # Built before the collision check so invalid input (for example a role that
+        # cannot self-register) fails identically whether or not the contact is taken.
         tenant = Tenant(name=command.tenant_name)
         user = User.register(
             tenant_id=tenant.id,
@@ -50,9 +62,23 @@ class RegisterUserUseCase:
             country=command.country,
             role=command.role,
         )
+        result = RegisteredUser(
+            user_id=user.id,
+            tenant_id=tenant.id,
+            email=str(user.email),
+            full_name=user.full_name,
+            role=user.role.value,
+            status=user.status.value,
+            verification_status=user.verification_status.value,
+        )
+
+        if await self._users.email_exists(email) or await self._users.phone_exists(phone):
+            return result  # identical to success; ids are fresh and refer to nothing
 
         await self._tenants.save(tenant)
         await self._users.save(user)
+        application = RegistrationApplication(tenant_id=tenant.id, user_id=user.id)
+        await self._applications.save(application)
 
         await record_audit_event(
             self._audit,
@@ -71,13 +97,13 @@ class RegisterUserUseCase:
             entity_id=user.id,
             payload={"role": user.role.value, "country": user.country},
         )
-
-        return RegisteredUser(
-            user_id=user.id,
+        await record_audit_event(
+            self._audit,
             tenant_id=tenant.id,
-            email=str(user.email),
-            full_name=user.full_name,
-            role=user.role.value,
-            status=user.status.value,
-            verification_status=user.verification_status.value,
+            actor_user_id=user.id,
+            action=AuditAction.ONBOARDING_STEP_COMPLETED,
+            entity_type="RegistrationApplication",
+            entity_id=application.id,
+            payload={"step": application.step.value},
         )
+        return result

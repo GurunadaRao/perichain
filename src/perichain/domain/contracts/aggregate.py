@@ -2,234 +2,250 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from enum import Enum
 
 from perichain.domain.common.entity import BaseEntity
-from perichain.domain.common.events import AuditAction, AuditEvent
 from perichain.domain.common.exceptions import InvariantViolationException
-from perichain.domain.contracts.state_machine import (
-    TERMINAL_CONTRACT_STATES,
-    ContractState,
-    ContractStateMachine,
-)
+from perichain.domain.contracts.events import ContractEvent, EventHead
+from perichain.domain.contracts.state_machine import ContractState, ContractStateMachine
 from perichain.domain.contracts.terms import ContractTerms, ContractVersion
 
-_STATE_ACTIONS: dict[ContractState, AuditAction] = {
-    ContractState.OFFERED: AuditAction.CONTRACT_OFFERED,
-    ContractState.ACCEPTED: AuditAction.CONTRACT_ACCEPTED,
-    ContractState.IN_TRANSIT: AuditAction.CONTRACT_IN_TRANSIT,
-    ContractState.DELIVERED: AuditAction.CONTRACT_DELIVERED,
-    ContractState.FULFILLED: AuditAction.CONTRACT_FULFILLED,
-    ContractState.BREACHED: AuditAction.CONTRACT_BREACHED,
-    ContractState.CANCELLED: AuditAction.CONTRACT_CANCELLED,
-}
+
+class Party(str, Enum):
+    BUYER = "BUYER"
+    SELLER = "SELLER"
 
 
 @dataclass(kw_only=True)
 class Contract(BaseEntity):
-    """Contract Aggregate Root enforcing invariants and deterministic transitions.
+    """A supply contract between two businesses (tenants).
 
-    The aggregate produces the immutable ``AuditEvent`` for every state change.
-    Chain metadata (correlation id, predecessor hash, sequence) is supplied by the
-    application layer; the aggregate itself stays free of infrastructure concerns.
+    Every actor check compares the actor's *tenant* to a party. Who may do what depends
+    on who started the contract (``initiated_by``): the initiating party offers, the other
+    party accepts or rejects, and either may cancel until the goods move.
+
+    ``creator_tenant_id`` is the tenant that created the row, kept distinct from the
+    row-level-security tenant so the two can never be mistaken for each other.
+    Every state change returns a ``ContractEvent`` for the contract's own hash chain.
     """
 
-    tenant_id: uuid.UUID
-    buyer_id: uuid.UUID
-    seller_id: uuid.UUID
-    state: ContractState = ContractState.DRAFT
+    buyer_tenant_id: uuid.UUID
+    seller_tenant_id: uuid.UUID
+    creator_tenant_id: uuid.UUID
+    initiated_by: Party
+    created_by_user_id: uuid.UUID
+    buyer_name: str
+    seller_name: str
     active_terms: ContractTerms
+    state: ContractState = ContractState.DRAFT
     current_version: int = 1
     versions: list[ContractVersion] = field(default_factory=list)
-    locked_batch_id: uuid.UUID | None = None
+    locked_listing_id: uuid.UUID | None = None
     locked_at: datetime | None = None
 
     def __post_init__(self) -> None:
-        if self.buyer_id == self.seller_id:
-            raise InvariantViolationException("Buyer and seller cannot be the same entity.")
-        if self.active_terms.delivery_window_end <= self.active_terms.delivery_window_start:
-            raise InvariantViolationException("Delivery window end must be strictly after delivery window start.")
+        if self.buyer_tenant_id == self.seller_tenant_id:
+            raise InvariantViolationException("Buyer and seller cannot be the same business.")
+        starter = self.buyer_tenant_id if self.initiated_by is Party.BUYER else self.seller_tenant_id
+        if self.creator_tenant_id != starter:
+            raise InvariantViolationException("The creator must be the initiating party.")
+        if not self.buyer_name.strip() or not self.seller_name.strip():
+            raise InvariantViolationException("Both party names are required.")
         if not self.versions:
-            initial_version = ContractVersion(
-                contract_id=self.id,
-                version_number=1,
-                terms=self.active_terms,
-                created_by_user_id=self.buyer_id,
-                change_reason="Initial contract creation",
-                status="ACTIVE",
+            self.versions.append(
+                ContractVersion(
+                    contract_id=self.id,
+                    version_number=1,
+                    terms=self.active_terms,
+                    created_by_user_id=self.created_by_user_id,
+                    change_reason="Initial contract creation",
+                    status="ACTIVE",
+                )
             )
-            self.versions.append(initial_version)
 
     # ------------------------------------------------------------------
-    # State machine
+    # Parties
     # ------------------------------------------------------------------
+    def party_of(self, tenant_id: uuid.UUID) -> Party | None:
+        if tenant_id == self.buyer_tenant_id:
+            return Party.BUYER
+        if tenant_id == self.seller_tenant_id:
+            return Party.SELLER
+        return None
+
+    def _party(self, tenant_id: uuid.UUID) -> Party:
+        party = self.party_of(tenant_id)
+        if party is None:  # use cases answer 404 first; this guards direct domain use
+            raise InvariantViolationException("Not a party to this contract.", code="NOT_CONTRACT_PARTY")
+        return party
+
+    # ------------------------------------------------------------------
+    # Events and transitions
+    # ------------------------------------------------------------------
+    def _event(
+        self,
+        action: str,
+        *,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
+        previous: ContractState | None,
+        reason: str | None = None,
+    ) -> ContractEvent:
+        payload: dict[str, str | int | float | bool | None] = {
+            "version": self.current_version,
+            "state": self.state.value,
+        }
+        if previous is not None:
+            payload["from_state"] = previous.value
+        if reason:
+            payload["reason"] = reason[:256]
+        return ContractEvent.create(
+            contract_id=self.id,
+            head=head,
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            action=action,
+            payload=payload,
+            buyer_tenant_id=self.buyer_tenant_id,
+            seller_tenant_id=self.seller_tenant_id,
+        )
+
+    def created(self, *, actor_user_id: uuid.UUID, head: EventHead) -> ContractEvent:
+        """The first link of the chain, minted when the draft is stored."""
+        return self._event(
+            "CREATED",
+            actor_tenant_id=self.creator_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            previous=None,
+        )
+
     def transition_to(
         self,
         new_state: ContractState,
         *,
-        actor_user_id: uuid.UUID | None = None,
-        correlation_id: str = "",
-        previous_hash: str = "0" * 64,
-        sequence: int = 1,
+        action: str,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
         reason: str | None = None,
-    ) -> AuditEvent:
-        """Validate and apply a transition, returning its immutable audit record."""
+    ) -> ContractEvent:
+        """Validates and applies a transition, returning the event that records it."""
         ContractStateMachine.validate_transition(self.state, new_state)
-        previous_state = self.state
+        previous = self.state
         self.state = new_state
-        self.updated_at = datetime.now(timezone.utc)
-
-        payload: dict[str, str | int | float | bool | None] = {
-            "from_state": previous_state.value,
-            "to_state": new_state.value,
-            "version": self.current_version,
-        }
-        if reason:
-            payload["reason"] = reason[:256]
-        if self.locked_batch_id is not None:
-            payload["locked_batch_id"] = str(self.locked_batch_id)
-
-        return AuditEvent.create(
-            tenant_id=self.tenant_id,
+        self.updated_at = datetime.now(UTC)
+        return self._event(
+            action,
+            actor_tenant_id=actor_tenant_id,
             actor_user_id=actor_user_id,
-            action=_STATE_ACTIONS.get(new_state, AuditAction.CONTRACT_STATE_CHANGED),
-            entity_type="Contract",
-            entity_id=self.id,
-            correlation_id=correlation_id,
-            previous_hash=previous_hash,
-            payload=payload,
-            sequence=sequence,
+            head=head,
+            previous=previous,
+            reason=reason,
         )
+
+    def _require_state(self, expected: ContractState) -> None:
+        if self.state is not expected:
+            raise InvariantViolationException(
+                f"Contract must be {expected.value} (current state: {self.state.value}).",
+                code=f"CONTRACT_NOT_{expected.value}",
+                details=[{"field": "state", "issue": f"Contract is not {expected.value.lower()}."}],
+            )
+
+    def _require_initiator(self, tenant_id: uuid.UUID) -> None:
+        if self._party(tenant_id) is not self.initiated_by:
+            raise InvariantViolationException(
+                "Only the party that started this contract can offer it.",
+                code="NOT_CONTRACT_INITIATOR",
+                details=[{"field": "actor", "issue": "Actor did not initiate the contract."}],
+            )
+
+    def _require_counterparty(self, tenant_id: uuid.UUID) -> None:
+        if self._party(tenant_id) is self.initiated_by:
+            raise InvariantViolationException(
+                "Only the other party can respond to this offer.",
+                code="NOT_CONTRACT_COUNTERPARTY",
+                details=[{"field": "actor", "issue": "Actor initiated the contract."}],
+            )
+
+    def _lock(self, listing_id: uuid.UUID) -> None:
+        self.locked_listing_id = listing_id
+        self.locked_at = datetime.now(UTC)
 
     def offer(
         self,
         *,
+        actor_tenant_id: uuid.UUID,
         actor_user_id: uuid.UUID,
-        correlation_id: str = "",
-        previous_hash: str = "0" * 64,
-        sequence: int = 1,
-    ) -> AuditEvent:
-        """Buyer offers the draft to the counterparty for signature."""
-        if actor_user_id != self.buyer_id:
-            raise InvariantViolationException(
-                "Only the contract buyer can offer this contract.",
-                code="NOT_CONTRACT_BUYER",
-                details=[{"field": "actor", "issue": "Actor is not the contract buyer."}],
-            )
+        head: EventHead,
+        listing_id: uuid.UUID | None = None,
+    ) -> ContractEvent:
+        """The initiating party sends the draft. A seller names the listing it will reserve."""
+        self._require_initiator(actor_tenant_id)
+        self._require_state(ContractState.DRAFT)
+        if listing_id is not None:
+            self._lock(listing_id)
         return self.transition_to(
             ContractState.OFFERED,
+            action="OFFERED",
+            actor_tenant_id=actor_tenant_id,
             actor_user_id=actor_user_id,
-            correlation_id=correlation_id,
-            previous_hash=previous_hash,
-            sequence=sequence,
+            head=head,
         )
 
     def accept(
         self,
         *,
+        actor_tenant_id: uuid.UUID,
         actor_user_id: uuid.UUID,
-        batch_id: uuid.UUID,
-        correlation_id: str = "",
-        previous_hash: str = "0" * 64,
-        sequence: int = 1,
-    ) -> AuditEvent:
-        """Seller signs the offer and reserves the referenced batch."""
-        if actor_user_id != self.seller_id:
-            raise InvariantViolationException(
-                "Only the contract seller can accept this contract.",
-                code="NOT_CONTRACT_SELLER",
-                details=[{"field": "actor", "issue": "Actor is not the contract seller."}],
-            )
-        if self.state is not ContractState.OFFERED:
-            raise InvariantViolationException(
-                f"Contract must be OFFERED before acceptance (current state: {self.state.value}).",
-                code="CONTRACT_NOT_OFFERED",
-                details=[{"field": "state", "issue": "Contract is not offered."}],
-            )
-        self.locked_batch_id = batch_id
-        self.locked_at = datetime.now(timezone.utc)
+        head: EventHead,
+        listing_id: uuid.UUID | None = None,
+    ) -> ContractEvent:
+        """The other party signs. A seller accepting a buyer's offer names the listing to reserve."""
+        self._require_counterparty(actor_tenant_id)
+        self._require_state(ContractState.OFFERED)
+        if listing_id is not None:
+            self._lock(listing_id)
         return self.transition_to(
             ContractState.ACCEPTED,
+            action="ACCEPTED",
+            actor_tenant_id=actor_tenant_id,
             actor_user_id=actor_user_id,
-            correlation_id=correlation_id,
-            previous_hash=previous_hash,
-            sequence=sequence,
-            reason=f"Batch reserved: {batch_id}",
+            head=head,
         )
 
-    # ------------------------------------------------------------------
-    # Bilateral amendments
-    # ------------------------------------------------------------------
-    def propose_amendment(self, new_terms: ContractTerms, author_id: uuid.UUID, reason: str) -> ContractVersion:
-        """Proposes a PENDING version; active terms change only after approval."""
-        if self.state in TERMINAL_CONTRACT_STATES:
-            raise InvariantViolationException(f"Cannot amend a contract in terminal state '{self.state.value}'.")
-        if author_id not in {self.buyer_id, self.seller_id}:
-            raise InvariantViolationException(
-                "Only a contract party can propose an amendment.",
-                code="NOT_CONTRACT_PARTY",
-                details=[{"field": "actor", "issue": "Actor is not a contract party."}],
-            )
-        if not reason.strip():
-            raise InvariantViolationException(
-                "An amendment reason is required.",
-                details=[{"field": "reason", "issue": "Cannot be empty."}],
-            )
-
-        self.current_version += 1
-        new_version = ContractVersion(
-            contract_id=self.id,
-            version_number=self.current_version,
-            terms=new_terms,
-            created_by_user_id=author_id,
-            change_reason=reason.strip(),
-            status="PENDING",
+    def reject(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead, reason: str | None = None
+    ) -> ContractEvent:
+        self._require_counterparty(actor_tenant_id)
+        self._require_state(ContractState.OFFERED)
+        return self.transition_to(
+            ContractState.CANCELLED,
+            action="REJECTED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            reason=reason,
         )
-        self.versions.append(new_version)
-        self.updated_at = datetime.now(timezone.utc)
-        return new_version
 
-    def approve_amendment(self, version_number: int, approver_id: uuid.UUID) -> ContractVersion:
-        """Counterparty approval activates a pending version (bilateral control)."""
-        version = next((v for v in self.versions if v.version_number == version_number), None)
-        if version is None:
-            raise InvariantViolationException(
-                "Amendment version was not found.",
-                code="AMENDMENT_NOT_FOUND",
-                details=[{"field": "version", "issue": "Unknown version."}],
-            )
-        if version.status != "PENDING":
-            raise InvariantViolationException(
-                "Amendment version is not awaiting approval.",
-                code="AMENDMENT_NOT_PENDING",
-                details=[{"field": "version", "issue": "Version is not pending."}],
-            )
-        if version.created_by_user_id not in {self.buyer_id, self.seller_id}:
-            raise InvariantViolationException(
-                "Amendment author is no longer a contract party.",
-                code="AMENDMENT_INVALID_AUTHOR",
-            )
-        expected_approver = (
-            self.seller_id if version.created_by_user_id == self.buyer_id else self.buyer_id
+    def cancel(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead, reason: str | None = None
+    ) -> ContractEvent:
+        """Either party, while the contract is a draft, offered or accepted (state machine decides)."""
+        self._party(actor_tenant_id)
+        return self.transition_to(
+            ContractState.CANCELLED,
+            action="CANCELLED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            reason=reason,
         )
-        if approver_id != expected_approver:
-            raise InvariantViolationException(
-                "Only the counterparty can approve this amendment.",
-                code="NOT_AMENDMENT_APPROVER",
-                details=[{"field": "actor", "issue": "Actor is not the counterparty."}],
-            )
-
-        version.status = "ACTIVE"
-        version.approved_by_user_id = approver_id
-        self.active_terms = version.terms
-        self.updated_at = datetime.now(timezone.utc)
-        return version
 
     # ------------------------------------------------------------------
     # Queries
     # ------------------------------------------------------------------
     def is_expired(self, *, at: datetime | None = None) -> bool:
         return self.active_terms.is_expired(at=at)
-
-    def is_participant(self, participant_id: uuid.UUID) -> bool:
-        return participant_id in {self.buyer_id, self.seller_id}

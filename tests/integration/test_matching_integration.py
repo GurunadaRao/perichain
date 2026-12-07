@@ -10,7 +10,7 @@ import pytest
 
 from perichain.infrastructure.database.engine import apply_rls_context
 from perichain.infrastructure.database.models import MatchCandidateModel, TenantModel
-from tests.helpers import register_payload
+from tests.helpers import approve_user_in_db, register_payload
 
 MATCH_PATH = "/api/v1/catalog/match-demand"
 PASSWORD = "StrongPassword!234"
@@ -55,6 +55,7 @@ async def test_rls_exposes_only_verified_public_candidates(db_env) -> None:
     )
     assert registered.status_code == 201, registered.text
     buyer_tenant = uuid.UUID(str(registered.json()["tenant_id"]))
+    await approve_user_in_db(db_env, "match-rls@example.com")
     login = await client.post(
         "/api/v1/auth/login", json={"email": "match-rls@example.com", "password": PASSWORD}
     )

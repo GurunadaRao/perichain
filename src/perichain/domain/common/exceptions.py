@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 
@@ -54,6 +55,16 @@ class InvariantViolationException(DomainException):
         super().__init__(message=message, code=code, details=details)
 
 
+class InsufficientStockException(DomainException):
+    """The seller's listing cannot cover the contract quantity."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="The listing does not have enough free stock for this contract.",
+            code="INSUFFICIENT_STOCK",
+        )
+
+
 class CrossTenantViolationException(DomainException):
     """Raised when a cross-tenant data leak or unauthorized tenant access is attempted."""
 
@@ -99,6 +110,27 @@ class TokenRevokedException(AuthenticationException):
         super().__init__(message="Authentication token has been revoked.", code="TOKEN_REVOKED")
 
 
+class LoginLockedException(DomainException):
+    """Too many failed logins for this account/client. Applies identically to unknown
+    emails, so it never reveals whether an account exists."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="Too many failed sign-in attempts. Try again later.",
+            code="LOGIN_TEMPORARILY_LOCKED",
+        )
+
+
+class AuthBackendUnavailableException(DomainException):
+    """Session/revocation store unreachable. Authentication fails closed (HTTP 503)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="Authentication is temporarily unavailable.",
+            code="AUTH_BACKEND_UNAVAILABLE",
+        )
+
+
 class UnverifiedAccountException(DomainException):
     def __init__(self) -> None:
         super().__init__(
@@ -119,6 +151,17 @@ class RegistrationRejectedException(DomainException):
         super().__init__(
             message="Registration could not be completed with the supplied details.",
             code="REGISTRATION_REJECTED",
+        )
+
+
+class OnboardingStepInvalidException(DomainException):
+    """An onboarding action was attempted out of order (HTTP 409)."""
+
+    def __init__(self, current_step: str, attempted: str) -> None:
+        super().__init__(
+            message=f"Onboarding step '{attempted}' is not available at '{current_step}'.",
+            code="ONBOARDING_STEP_INVALID",
+            details=[{"field": "step", "issue": f"Complete the earlier steps before '{attempted}'."}],
         )
 
 

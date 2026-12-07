@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -13,7 +13,7 @@ from perichain.domain.identity.permissions import Permission, permissions_for_ro
 
 
 def _claims(role: str, permissions: tuple[str, ...] = ()) -> AccessTokenClaims:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return AccessTokenClaims(
         subject=uuid.uuid4(),
         tenant_id=uuid.uuid4(),

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
@@ -42,12 +42,12 @@ class ContractTerms:
                 "Quality grade is required.",
                 details=[{"field": "quality_grade", "issue": "Cannot be empty."}],
             )
-        if not math.isfinite(float(self.quantity_kg)) or self.quantity_kg <= Decimal("0"):
+        if not math.isfinite(float(self.quantity_kg)) or self.quantity_kg <= Decimal(0):
             raise InvariantViolationException(
                 "Contract quantity must be a finite positive number.",
                 details=[{"field": "quantity_kg", "issue": "Must be greater than zero."}],
             )
-        if not math.isfinite(float(self.price_per_kg.amount)) or self.price_per_kg.amount <= Decimal("0"):
+        if not math.isfinite(float(self.price_per_kg.amount)) or self.price_per_kg.amount <= Decimal(0):
             raise InvariantViolationException(
                 "Contract price must be a finite positive number.",
                 details=[{"field": "price_per_kg", "issue": "Must be greater than zero."}],
@@ -89,7 +89,7 @@ class ContractTerms:
             ("penalty_per_hour_delay", self.penalty_per_hour_delay),
             ("penalty_per_excursion_hour", self.penalty_per_excursion_hour),
         ):
-            if not math.isfinite(float(penalty.amount)) or penalty.amount < Decimal("0"):
+            if not math.isfinite(float(penalty.amount)) or penalty.amount < Decimal(0):
                 raise InvariantViolationException(
                     "Penalty amounts cannot be negative or non-finite.",
                     details=[{"field": field_name, "issue": "Invalid penalty."}],

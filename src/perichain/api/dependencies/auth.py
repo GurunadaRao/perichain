@@ -7,7 +7,10 @@ from fastapi import Depends, Request
 from perichain.api.dependencies.container import IdentityUseCases, get_identity_use_cases
 from perichain.application.identity.dto import UserProfile
 from perichain.application.ports.identity import AccessTokenClaims
-from perichain.domain.common.exceptions import InvalidCredentialsException, PermissionDeniedException
+from perichain.domain.common.exceptions import (
+    InvalidCredentialsException,
+    PermissionDeniedException,
+)
 from perichain.domain.identity.models import UserRole
 from perichain.domain.identity.permissions import Permission, permissions_for_role
 

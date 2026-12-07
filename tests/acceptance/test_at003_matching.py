@@ -10,14 +10,13 @@ import math
 import uuid
 from typing import cast
 
-import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.domain.catalog.models import CounterpartyCandidate
 from perichain.domain.common.value_objects import GeoCoordinates
 from perichain.infrastructure.geo.candidates import InMemoryCounterpartySearch
-from tests.helpers import register_payload
+from tests.helpers import approve_user, register_payload
 
 MATCH_PATH = "/api/v1/catalog/match-demand"
 PASSWORD = "StrongPassword!234"
@@ -63,6 +62,7 @@ async def test_at003_match_transparency_and_filters(client, services) -> None:
         json=register_payload(email="at003@example.com", tenant_name="AT003 Buyer FPO"),
     )
     assert registered.status_code == 201
+    await approve_user(services, "at003@example.com")
     login = await client.post(
         "/api/v1/auth/login", json={"email": "at003@example.com", "password": PASSWORD}
     )

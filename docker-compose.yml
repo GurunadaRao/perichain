@@ -58,6 +58,40 @@ services:
       timeout: 5s
       retries: 5
 
+  # --- Application (opt-in): docker compose --profile app up --build -----------------
+  # Dev wiring only. Production secrets must come from a secret manager (M13).
+  migrate:
+    profiles: ["app"]
+    build: .
+    image: perichain-api:dev
+    command: ["alembic", "upgrade", "head"]
+    environment: &app-env
+      APP_ENV: local
+      APP_DEBUG: "true"
+      DATABASE_URL: postgresql+asyncpg://perichain_app:perichain_app_secret@postgres:5432/perichain_db
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      # Fixed dev secret so tokens survive restarts; WEB_CONCURRENCY stays 1 until M2.
+      SECRET_KEY: dev-only-secret-not-for-production-0123456789
+      WEB_CONCURRENCY: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    profiles: ["app"]
+    image: perichain-api:dev
+    environment: *app-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:

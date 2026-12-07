@@ -2,18 +2,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Optional
 
 from perichain.application.identity.audit import record_audit_event
 from perichain.application.ports.identity import IAuditSink
 from perichain.application.ports.repositories import IContractReader
 from perichain.application.ports.telemetry import ITelemetryIngestionPort
-from perichain.application.identity.dto import UserProfile
 from perichain.domain.telemetry.event import TelemetryEvent
-from perichain.domain.telemetry.excursion import Excursion, ExcursionSeverity
-from perichain.domain.contracts.terms import ContractTerms
-from perichain.domain.common.exceptions import ExcursionDetectionFailed
+from perichain.domain.telemetry.excursion import Excursion
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,9 +16,9 @@ class ExcursionResult:
     """Result of excursion detection processing."""
 
     event_id: uuid.UUID
-    excursion: Optional[Excursion] = None
+    excursion: Excursion | None = None
     alert_emitted: bool = False
-    severity: Optional[str] = None
+    severity: str | None = None
 
 
 class ProcessExcursionsUseCase:

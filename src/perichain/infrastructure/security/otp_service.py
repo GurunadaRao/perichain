@@ -5,7 +5,7 @@ import hmac
 import secrets
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -44,7 +44,7 @@ class HmacOTPVerificationService(IOTPVerificationService):
         self._codes[challenge_id] = code
         return OTPDelivery(
             hashed_code=self._digest(code),
-            expires_at=datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds),
+            expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
             provider_reference=f"{channel.value.lower()}-otp",
             dev_code=self._development_code(code),
         )

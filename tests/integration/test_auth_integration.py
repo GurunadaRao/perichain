@@ -98,9 +98,11 @@ async def test_audit_chain_uses_sequential_locked_head(db_env) -> None:
                     select(AuditEventModel).order_by(AuditEventModel.sequence.asc())
                 )
             ).scalars().all()
-            assert [row.sequence for row in rows] == [1, 2]
+            # TENANT_CREATED, USER_REGISTERED, ONBOARDING_STEP_COMPLETED (STEP1_DONE)
+            assert [row.sequence for row in rows] == [1, 2, 3]
             assert rows[0].previous_hash == GENESIS_HASH
             assert rows[1].previous_hash == rows[0].hash
+            assert rows[2].previous_hash == rows[1].hash
 
             fork = AuditEvent.create(
                 tenant_id=tenant_id,

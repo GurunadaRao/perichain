@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from perichain.application.ports.identity import ICacheService, IOTPChallengeStore
 from perichain.domain.identity.otp import OTPChallenge
@@ -42,7 +42,7 @@ class RedisOTPChallengeStore(IOTPChallengeStore):
         return f"otp:challenge:{challenge_id}"
 
     async def save(self, challenge: OTPChallenge) -> None:
-        ttl = max(1, int((challenge.expires_at - datetime.now(timezone.utc)).total_seconds()) + 60)
+        ttl = max(1, int((challenge.expires_at - datetime.now(UTC)).total_seconds()) + 60)
         await self._cache.set(
             self._key(challenge.id),
             json.dumps(challenge.to_dict(), separators=(",", ":")),

@@ -7,17 +7,45 @@ from typing import cast
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from perichain.application.contracts.use_cases import (
+    AcceptContractUseCase,
+    CancelContractUseCase,
+    CreateContractUseCase,
+    GetContractUseCase,
+    ListContractEventsUseCase,
+    ListContractsUseCase,
+    OfferContractUseCase,
+    RejectContractUseCase,
+)
 from perichain.application.identity.authenticate import (
     AuthenticateUserUseCase,
     GetUserProfileUseCase,
     ListTenantsUseCase,
+    LogoutAllUseCase,
     LogoutUseCase,
     RefreshAccessTokenUseCase,
 )
+from perichain.application.identity.onboarding import (
+    ConfirmContactUseCase,
+    GetOnboardingStatusUseCase,
+    SubmitDesignationUseCase,
+)
 from perichain.application.identity.otp import SendOTPUseCase, VerifyOTPUseCase
 from perichain.application.identity.register_user import RegisterUserUseCase
+from perichain.application.identity.registration_review import (
+    ApproveRegistrationUseCase,
+    ListRegistrationsUseCase,
+    RejectRegistrationUseCase,
+)
 from perichain.application.identity.users import ListTenantUsersUseCase
 from perichain.application.matching.use_case import MatchDemandUseCase
+from perichain.application.registry.use_cases import (
+    GetProfileUseCase,
+    ListListingsUseCase,
+    ProjectMatchCandidatesUseCase,
+    UpdateLocationUseCase,
+    UpsertListingUseCase,
+)
 from perichain.infrastructure.bootstrap import AppServices
 from perichain.infrastructure.database.engine import get_db_session
 
@@ -39,9 +67,40 @@ class IdentityUseCases:
     authenticate: AuthenticateUserUseCase
     refresh: RefreshAccessTokenUseCase
     logout: LogoutUseCase
+    logout_all: LogoutAllUseCase
     get_profile: GetUserProfileUseCase
     list_users: ListTenantUsersUseCase
     list_tenants: ListTenantsUseCase
+    onboarding_status: GetOnboardingStatusUseCase
+    confirm_contact: ConfirmContactUseCase
+    submit_designation: SubmitDesignationUseCase
+    list_registrations: ListRegistrationsUseCase
+    approve_registration: ApproveRegistrationUseCase
+    reject_registration: RejectRegistrationUseCase
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryUseCases:
+    """Own profile location and listings; every change refreshes the public search rows."""
+
+    get_profile: GetProfileUseCase
+    update_location: UpdateLocationUseCase
+    upsert_listing: UpsertListingUseCase
+    list_listings: ListListingsUseCase
+
+
+@dataclass(frozen=True, slots=True)
+class ContractUseCases:
+    """Contracts between two tenants; reservation always runs in the seller's own request."""
+
+    create: CreateContractUseCase
+    offer: OfferContractUseCase
+    accept: AcceptContractUseCase
+    reject: RejectContractUseCase
+    cancel: CancelContractUseCase
+    get: GetContractUseCase
+    list: ListContractsUseCase
+    events: ListContractEventsUseCase
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,11 +129,19 @@ def get_identity_use_cases(
     db_session = cast(AsyncSession, session)
     users = services.user_repository_factory(db_session)
     tenants = services.tenant_repository_factory(db_session)
+    applications = services.registration_repository_factory(db_session)
+    profiles = services.profile_repository_factory(db_session)
     audit = services.audit_factory(db_session)
     policy = services.policy
 
     return IdentityUseCases(
-        register=RegisterUserUseCase(users=users, tenants=tenants, hasher=services.password_hasher, audit=audit),
+        register=RegisterUserUseCase(
+            users=users,
+            tenants=tenants,
+            applications=applications,
+            hasher=services.password_hasher,
+            audit=audit,
+        ),
         send_otp=SendOTPUseCase(
             users=users,
             otp_service=services.otp_service,
@@ -91,16 +158,95 @@ def get_identity_use_cases(
         ),
         authenticate=AuthenticateUserUseCase(
             users=users,
+            tenants=tenants,
             hasher=services.password_hasher,
             tokens=services.token_service,
             audit=audit,
             policy=policy,
+            cache=services.cache,
+            security_events=services.security_events,
         ),
-        refresh=RefreshAccessTokenUseCase(users=users, tokens=services.token_service, audit=audit),
+        refresh=RefreshAccessTokenUseCase(
+            users=users, tenants=tenants, tokens=services.token_service, audit=audit
+        ),
         logout=LogoutUseCase(tokens=services.token_service, audit=audit),
+        logout_all=LogoutAllUseCase(tokens=services.token_service, audit=audit),
         get_profile=GetUserProfileUseCase(users=users),
         list_users=ListTenantUsersUseCase(users=users),
         list_tenants=ListTenantsUseCase(tenants=tenants),
+        onboarding_status=GetOnboardingStatusUseCase(
+            users=users, applications=applications, audit=audit
+        ),
+        confirm_contact=ConfirmContactUseCase(users=users, applications=applications, audit=audit),
+        submit_designation=SubmitDesignationUseCase(
+            users=users, applications=applications, profiles=profiles, audit=audit
+        ),
+        list_registrations=ListRegistrationsUseCase(
+            users=users, applications=applications, profiles=profiles, audit=audit
+        ),
+        approve_registration=ApproveRegistrationUseCase(
+            users=users,
+            applications=applications,
+            profiles=profiles,
+            audit=audit,
+            geocoder=services.geocoder,
+        ),
+        reject_registration=RejectRegistrationUseCase(
+            users=users, applications=applications, profiles=profiles, audit=audit
+        ),
+    )
+
+
+def get_registry_use_cases(
+    session: AsyncSession | None = Depends(get_request_db_session),
+    services: AppServices = Depends(get_services),
+) -> RegistryUseCases:
+    db_session = cast(AsyncSession, session)
+    profiles = services.profile_repository_factory(db_session)
+    listings = services.listing_repository_factory(db_session)
+    project = ProjectMatchCandidatesUseCase(
+        profiles=profiles,
+        listings=listings,
+        projection=services.candidate_projection_factory(db_session),
+    )
+    return RegistryUseCases(
+        get_profile=GetProfileUseCase(profiles=profiles),
+        update_location=UpdateLocationUseCase(
+            profiles=profiles, geocoder=services.geocoder, project=project
+        ),
+        upsert_listing=UpsertListingUseCase(profiles=profiles, listings=listings, project=project),
+        list_listings=ListListingsUseCase(listings=listings, project=project),
+    )
+
+
+def get_contract_use_cases(
+    session: AsyncSession | None = Depends(get_request_db_session),
+    services: AppServices = Depends(get_services),
+) -> ContractUseCases:
+    db_session = cast(AsyncSession, session)
+    contracts = services.contract_repository_factory(db_session)
+    events = services.contract_event_factory(db_session)
+    profiles = services.profile_repository_factory(db_session)
+    inventory = services.inventory_factory(db_session)
+    project = ProjectMatchCandidatesUseCase(
+        profiles=profiles,
+        listings=services.listing_repository_factory(db_session),
+        projection=services.candidate_projection_factory(db_session),
+    )
+    return ContractUseCases(
+        create=CreateContractUseCase(
+            contracts=contracts,
+            events=events,
+            profiles=profiles,
+            directory=services.directory_factory(db_session),
+        ),
+        offer=OfferContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        accept=AcceptContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        reject=RejectContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        cancel=CancelContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        get=GetContractUseCase(contracts=contracts),
+        list=ListContractsUseCase(contracts=contracts),
+        events=ListContractEventsUseCase(contracts=contracts, events=events),
     )
 
 

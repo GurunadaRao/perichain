@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import json
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
-from perichain.application.ports.notification import INotificationChannel, Notification
+from perichain.application.ports.notification import INotificationChannel
 
 
 class InMemoryNotificationService(INotificationChannel):
@@ -23,7 +20,7 @@ class InMemoryNotificationService(INotificationChannel):
     async def notify(self, *, correlation_id: str, tenant_id: str, message: str, subject: str | None = None) -> bool:
         """Store notification in memory."""
         notification_id = f"notif:{correlation_id}:{tenant_id}"
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires_at = None
         if self._ttl_seconds is not None:
             expires_at = now + __import__('datetime').timedelta(seconds=self._ttl_seconds)
@@ -33,7 +30,7 @@ class InMemoryNotificationService(INotificationChannel):
     def get_notifications(self, tenant_id: str | None = None) -> list[dict]:
         """Retrieve stored notifications (for testing)."""
         result = []
-        for key, (msg, expires_at) in self._store.items():
+        for key, (msg, _expires_at) in self._store.items():
             if tenant_id and not key.endswith(f":{tenant_id}"):
                 continue
             result.append({
@@ -69,13 +66,13 @@ class EmailNotificationService(INotificationChannel):
         """
         subject = subject or f"Excursion Alert - Tenant {tenant_id}"
         # Simulate email sending - in production, use smtplib or service API
-        print(f"\n=== EMAIL ALERT ===")
+        print("\n=== EMAIL ALERT ===")
         print(f"To: {self._from_address}")
         print(f"Subject: {subject}")
         print(f"Correlation-ID: {correlation_id}")
         print(f"Tenant: {tenant_id}")
         print(f"Message: {message}")
-        print(f"=====================\n")
+        print("=====================\n")
         return True
 
 
@@ -102,12 +99,12 @@ class WebhookNotificationService(INotificationChannel):
             "correlation_id": correlation_id,
             "tenant_id": tenant_id,
             "message": message,
-            "subject": subject or f"Excursion Alert",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "subject": subject or "Excursion Alert",
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         # Simulate webhook send - in production, use httpx.AsyncClient or requests
-        print(f"\n=== WEBHOOK ALERT ===")
+        print("\n=== WEBHOOK ALERT ===")
         print(f"URL: {self._webhook_url}")
         print(f"Payload: {json.dumps(payload, indent=2)}")
-        print(f"===================\n")
+        print("===================\n")
         return True

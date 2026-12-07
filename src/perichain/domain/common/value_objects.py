@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from decimal import Decimal
+
 from perichain.domain.common.exceptions import InvariantViolationException
 
 

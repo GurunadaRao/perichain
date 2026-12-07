@@ -12,7 +12,7 @@ import pytest
 from perichain.domain.identity.models import Tenant, User, UserRole
 from perichain.domain.identity.value_objects import EmailAddress, PhoneNumber
 from perichain.infrastructure.bootstrap import AppServices
-from tests.helpers import register_payload
+from tests.helpers import approve_user, register_payload
 
 PREFIX = "/api/v1/auth"
 PASSWORD = "StrongPassword!234"
@@ -43,10 +43,13 @@ def _auth(token: str) -> dict[str, str]:
 
 @pytest.mark.asyncio
 async def test_two_tenants_login_and_cross_tenant_lookup_is_not_found(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient, services: AppServices
 ) -> None:
     tenant_a = await _register(client, email="alice@farm-a.example", tenant="Farm A")
     tenant_b = await _register(client, email="bob@farm-b.example", tenant="Farm B")
+    # Registration leaves users pending; business routes need an approved account.
+    await approve_user(services, "alice@farm-a.example")
+    await approve_user(services, "bob@farm-b.example")
 
     assert tenant_a["tenant_id"] != tenant_b["tenant_id"]
 
@@ -93,6 +96,7 @@ async def test_rbac_denies_non_admin_and_allows_provisioned_admin(
     client: httpx.AsyncClient, services: AppServices
 ) -> None:
     farmer = await _register(client, email="rbac-farmer@example.com", tenant="RBAC Farm")
+    await approve_user(services, "rbac-farmer@example.com")
     farmer_login = await _login(client, email=str(farmer["email"]))
 
     denied = await client.get(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -33,7 +33,7 @@ class OTPChallenge(BaseEntity):
     is_consumed: bool = False
 
     def is_expired(self, now: datetime | None = None) -> bool:
-        return (now or datetime.now(timezone.utc)) >= self.expires_at
+        return (now or datetime.now(UTC)) >= self.expires_at
 
     @property
     def is_locked(self) -> bool:
@@ -67,7 +67,7 @@ class OTPChallenge(BaseEntity):
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "OTPChallenge":
+    def from_dict(cls, data: dict[str, Any]) -> OTPChallenge:
         return cls(
             id=uuid.UUID(data["id"]),
             tenant_id=uuid.UUID(data["tenant_id"]),

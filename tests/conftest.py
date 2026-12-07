@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import sys
 from pathlib import Path
+
+# Must precede any perichain import: Settings requires APP_ENV (no default by design).
+# "test" + debug enables the mock OTP adapter and dev_code, which the suite relies on.
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("APP_DEBUG", "true")
 from types import SimpleNamespace
 
 import httpx
@@ -15,23 +22,43 @@ src_path = str(Path(__file__).parent.parent / "src")
 if src_path not in sys.path:
     sys.path.insert(0, src_path)
 
-import asyncpg  # noqa: E402
-from perichain.api.dependencies.container import get_request_db_session  # noqa: E402
-from perichain.api.main import create_app  # noqa: E402
-from perichain.infrastructure.bootstrap import AppServices, build_default_services, build_in_memory_services  # noqa: E402
-from perichain.infrastructure.config import Settings, settings  # noqa: E402
-from perichain.infrastructure.database.base import Base  # noqa: E402
-from perichain.infrastructure.database.engine import make_db_session_provider  # noqa: E402
-from perichain.infrastructure.database.models import (  # noqa: E402,F401 - register tables
-    AuditEventModel,
-    AuditSequenceModel,
-    TenantModel,
-    UserModel,
+import asyncpg
+from alembic import command
+from alembic.config import Config
+
+from perichain.api.dependencies.container import get_request_db_session
+from perichain.api.main import create_app
+from perichain.infrastructure.bootstrap import (
+    AppServices,
+    build_default_services,
+    build_in_memory_services,
 )
-from perichain.infrastructure.database.schema import create_auth_schema  # noqa: E402
+from perichain.infrastructure.config import Settings, settings
+from perichain.infrastructure.database.engine import make_db_session_provider
 
 TEST_DATABASE = "perichain_test_db"
 TEST_REDIS_URL = "redis://localhost:6382/15"
+REPO_ROOT = Path(__file__).parent.parent
+
+
+def _alembic_config(database_url: str) -> Config:
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["url"] = database_url
+    return cfg
+
+
+def alembic_upgrade_head(database_url: str) -> None:
+    """Builds the schema exactly as production does: ``alembic upgrade head``.
+
+    Synchronous on purpose. ``migrations/env.py`` calls ``asyncio.run``, which cannot
+    run inside a live event loop, so async callers use ``asyncio.to_thread``.
+    """
+    command.upgrade(_alembic_config(database_url), "head")
+
+
+def alembic_downgrade(database_url: str, revision: str) -> None:
+    command.downgrade(_alembic_config(database_url), revision)
 
 
 @pytest.fixture
@@ -116,9 +143,11 @@ async def db_env():
     test_url = source_url.set(database=TEST_DATABASE)
     engine = create_async_engine(test_url, echo=False, pool_pre_ping=True)
     try:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.drop_all)
-        await create_auth_schema(engine)
+        # The previous step emptied the database, so this applies every migration
+        # from scratch: tests exercise the real DDL and RLS, never ``create_all``.
+        await asyncio.to_thread(
+            alembic_upgrade_head, test_url.render_as_string(hide_password=False)
+        )
     except Exception as exc:  # pragma: no cover - environment dependent
         await engine.dispose()
         pytest.skip(f"Could not prepare test database: {exc}")
@@ -168,3 +197,10 @@ async def db_env():
 @pytest.fixture
 async def db_client(db_env):
     yield db_env.client
+
+
+@pytest.fixture
+async def two_sessions(db_env):
+    """Two independent connections for lock and concurrency tests (e.g. FOR UPDATE)."""
+    async with db_env.session_factory() as first, db_env.session_factory() as second:
+        yield first, second

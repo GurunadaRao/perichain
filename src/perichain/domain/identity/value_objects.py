@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from perichain.domain.common.exceptions import InvariantViolationException
 
 _EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
-_PHONE_PATTERN = re.compile(r"^\+?[0-9]{7,15}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,15 +27,44 @@ class EmailAddress:
         return self.value
 
 
+def normalize_phone(raw: str, default_region_code: str = "91") -> str | None:
+    """Collapses equivalent spellings of one number to E.164 (``+<digits>``).
+
+    ``9876543210``, ``09876543210``, ``919876543210``, ``0091 98765-43210`` and
+    ``+91 98765 43210`` all become ``+919876543210`` for the default region (India).
+    Returns None when the input cannot be read as a phone number. The 0003 migration
+    repeats these rules in SQL; keep the two in step.
+    """
+    cleaned = re.sub(r"[\s\-().]", "", raw.strip())
+    if cleaned.startswith("00"):
+        cleaned = "+" + cleaned[2:]
+    if cleaned.startswith("+"):
+        digits = cleaned[1:]
+    elif re.fullmatch(r"[0-9]+", cleaned):
+        if len(cleaned) == 10:
+            digits = default_region_code + cleaned
+        elif len(cleaned) == 11 and cleaned.startswith("0"):
+            digits = default_region_code + cleaned[1:]
+        elif len(cleaned) == len(default_region_code) + 10 and cleaned.startswith(default_region_code):
+            digits = cleaned
+        else:
+            return None
+    else:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{6,14}", digits):
+        return None
+    return "+" + digits
+
+
 @dataclass(frozen=True, slots=True)
 class PhoneNumber:
-    """E.164-style phone number with lenient input normalization."""
+    """E.164 phone number; equivalent spellings normalise to one value (default region IN)."""
 
     value: str
 
     def __post_init__(self) -> None:
-        normalized = re.sub(r"[\s\-()]", "", self.value.strip())
-        if not _PHONE_PATTERN.fullmatch(normalized):
+        normalized = normalize_phone(self.value)
+        if normalized is None:
             raise InvariantViolationException(
                 "A valid phone number is required.",
                 details=[{"field": "phone_number", "issue": "Invalid phone number format."}],

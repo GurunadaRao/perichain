@@ -10,8 +10,8 @@ from perichain.application.matching.dto import (
 )
 from perichain.application.matching.policy import MatchingPolicy
 from perichain.application.ports.matching import (
-    ICounterpartySearchPort,
     CounterpartySearchCriteria,
+    ICounterpartySearchPort,
 )
 from perichain.domain.catalog.matching import MatchingWeights, ScoreBreakdown, score_match
 from perichain.domain.catalog.models import MATCHABLE_VERIFICATION_STATUSES

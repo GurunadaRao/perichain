@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from perichain.application.ports.inventory import IInventoryLockPort, Reservation
+from perichain.domain.common.exceptions import EntityNotFoundException, InsufficientStockException
+from perichain.infrastructure.database.models import ListingModel, ReservationModel
+
+# A listing's reserved_kg is always the sum of its ACTIVE reservations. Running this before
+# reading or reserving makes a buyer's release (which cannot touch the seller's listing under
+# RLS) take effect the next time the seller's session looks at its stock.
+_RECONCILE = text(
+    """
+    UPDATE listings l
+    SET reserved_kg = COALESCE((SELECT sum(r.quantity_kg) FROM reservations r
+                                WHERE r.listing_id = l.id AND r.status = 'ACTIVE'), 0),
+        updated_at = now()
+    WHERE l.reserved_kg IS DISTINCT FROM COALESCE((SELECT sum(r.quantity_kg) FROM reservations r
+                                                   WHERE r.listing_id = l.id AND r.status = 'ACTIVE'), 0)
+    """
+)
+
+
+async def reconcile_reserved(session: AsyncSession) -> None:
+    """Under tenant RLS this touches only the current tenant's listings."""
+    await session.execute(_RECONCILE)
+
+
+class SQLAlchemyInventoryLock(IInventoryLockPort):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def lock_listing(
+        self,
+        *,
+        listing_id: uuid.UUID,
+        contract_id: uuid.UUID,
+        buyer_tenant_id: uuid.UUID,
+        seller_tenant_id: uuid.UUID,
+        quantity_kg: float,
+    ) -> Reservation:
+        # RLS lets a tenant see only its own listings: someone else's id is simply not found.
+        owned = await self._session.execute(select(ListingModel.id).where(ListingModel.id == listing_id))
+        if owned.scalar_one_or_none() is None:
+            raise EntityNotFoundException("Listing", listing_id)
+        await reconcile_reserved(self._session)
+        inserted = await self._session.execute(
+            pg_insert(ReservationModel)
+            .values(
+                id=uuid.uuid4(),
+                contract_id=contract_id,
+                listing_id=listing_id,
+                buyer_tenant_id=buyer_tenant_id,
+                seller_tenant_id=seller_tenant_id,
+                quantity_kg=quantity_kg,
+                status="ACTIVE",
+                created_at=func.now(),
+                updated_at=func.now(),
+            )
+            .on_conflict_do_nothing(index_elements=["contract_id"])
+            .returning(ReservationModel.id)
+        )
+        if inserted.scalar_one_or_none() is not None:  # first reservation for this contract only
+            held = await self._session.execute(
+                update(ListingModel)
+                .where(
+                    ListingModel.id == listing_id,
+                    ListingModel.available_kg - ListingModel.reserved_kg >= quantity_kg,
+                )
+                .values(reserved_kg=ListingModel.reserved_kg + quantity_kg, updated_at=func.now())
+                .returning(ListingModel.id)
+            )
+            if held.scalar_one_or_none() is None:
+                raise InsufficientStockException()  # the request's transaction rolls back
+        return Reservation(contract_id=contract_id, listing_id=listing_id, quantity_kg=quantity_kg)
+
+    async def release(self, *, contract_id: uuid.UUID) -> None:
+        await self._session.execute(
+            update(ReservationModel)
+            .where(ReservationModel.contract_id == contract_id, ReservationModel.status == "ACTIVE")
+            .values(status="RELEASED", updated_at=func.now())
+        )

@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from perichain.application.ports.repositories import IContractRepository
+from perichain.domain.common.value_objects import GeoCoordinates, Money, TemperatureRange
+from perichain.domain.contracts.aggregate import Contract, Party
+from perichain.domain.contracts.state_machine import ContractState
+from perichain.domain.contracts.terms import ContractTerms, ContractVersion
+from perichain.infrastructure.database.models import ContractModel, ContractVersionModel
+
+
+def terms_to_json(terms: ContractTerms) -> dict[str, Any]:
+    return {
+        "commodity_name": terms.commodity_name,
+        "quantity_kg": str(terms.quantity_kg),
+        "quality_grade": terms.quality_grade,
+        "price_per_kg": str(terms.price_per_kg.amount),
+        "currency": terms.price_per_kg.currency,
+        "temperature_min_c": terms.temperature_range.min_celsius,
+        "temperature_max_c": terms.temperature_range.max_celsius,
+        "pickup": [terms.pickup_location.latitude, terms.pickup_location.longitude],
+        "delivery": [terms.delivery_location.latitude, terms.delivery_location.longitude],
+        "window_start": terms.delivery_window_start.isoformat(),
+        "window_end": terms.delivery_window_end.isoformat(),
+        "penalty_per_hour_delay": str(terms.penalty_per_hour_delay.amount),
+        "penalty_per_excursion_hour": str(terms.penalty_per_excursion_hour.amount),
+    }
+
+
+def terms_from_json(data: dict[str, Any]) -> ContractTerms:
+    currency = data["currency"]
+    return ContractTerms(
+        commodity_name=data["commodity_name"],
+        quantity_kg=Decimal(data["quantity_kg"]),
+        quality_grade=data["quality_grade"],
+        price_per_kg=Money(amount=Decimal(data["price_per_kg"]), currency=currency),
+        temperature_range=TemperatureRange(
+            min_celsius=data["temperature_min_c"], max_celsius=data["temperature_max_c"]
+        ),
+        pickup_location=GeoCoordinates(latitude=data["pickup"][0], longitude=data["pickup"][1]),
+        delivery_location=GeoCoordinates(latitude=data["delivery"][0], longitude=data["delivery"][1]),
+        delivery_window_start=datetime.fromisoformat(data["window_start"]),
+        delivery_window_end=datetime.fromisoformat(data["window_end"]),
+        penalty_per_hour_delay=Money(amount=Decimal(data["penalty_per_hour_delay"]), currency=currency),
+        penalty_per_excursion_hour=Money(
+            amount=Decimal(data["penalty_per_excursion_hour"]), currency=currency
+        ),
+    )
+
+
+def _to_domain(row: ContractModel) -> Contract:
+    terms = terms_from_json(row.terms)
+    return Contract(
+        id=row.id,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        buyer_tenant_id=row.buyer_tenant_id,
+        seller_tenant_id=row.seller_tenant_id,
+        creator_tenant_id=row.creator_tenant_id,
+        initiated_by=Party(row.initiated_by),
+        created_by_user_id=row.created_by_user_id,
+        buyer_name=row.buyer_name,
+        seller_name=row.seller_name,
+        active_terms=terms,
+        state=ContractState(row.state),
+        current_version=row.current_version,
+        # ponytail: only version 1 exists (amendments are out of scope), so it is rebuilt from
+        # the row instead of read back; load contract_versions here when amendments ship.
+        versions=[
+            ContractVersion(
+                contract_id=row.id,
+                version_number=1,
+                terms=terms,
+                created_by_user_id=row.created_by_user_id,
+                status="ACTIVE",
+            )
+        ],
+        locked_listing_id=row.locked_listing_id,
+        locked_at=row.locked_at,
+    )
+
+
+class SQLAlchemyContractRepository(IContractRepository):
+    """No ``tenant_id =`` predicate anywhere: row-level security shows a tenant only the
+    contracts it is a party to, and ``FOR UPDATE`` skips rows the policy hides."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_for_participant(self, contract_id: uuid.UUID) -> Contract | None:
+        row = (
+            await self._session.execute(select(ContractModel).where(ContractModel.id == contract_id))
+        ).scalar_one_or_none()
+        return _to_domain(row) if row else None
+
+    async def get_for_update_participant(self, contract_id: uuid.UUID) -> Contract | None:
+        row = (
+            await self._session.execute(
+                select(ContractModel)
+                .where(ContractModel.id == contract_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        return _to_domain(row) if row else None
+
+    async def list_for_participant(
+        self, *, limit: int, offset: int, state: ContractState | None = None
+    ) -> list[Contract]:
+        statement = select(ContractModel).order_by(ContractModel.created_at.desc(), ContractModel.id)
+        if state is not None:
+            statement = statement.where(ContractModel.state == state.value)
+        rows = (await self._session.execute(statement.limit(limit).offset(offset))).scalars().all()
+        return [_to_domain(row) for row in rows]
+
+    async def count_for_participant(self, *, state: ContractState | None = None) -> int:
+        statement = select(func.count()).select_from(ContractModel)
+        if state is not None:
+            statement = statement.where(ContractModel.state == state.value)
+        return int((await self._session.execute(statement)).scalar_one())
+
+    async def save(self, contract: Contract) -> None:
+        row = await self._session.get(ContractModel, contract.id)
+        if row is None:
+            self._session.add(
+                ContractModel(
+                    id=contract.id,
+                    buyer_tenant_id=contract.buyer_tenant_id,
+                    seller_tenant_id=contract.seller_tenant_id,
+                    creator_tenant_id=contract.creator_tenant_id,
+                    initiated_by=contract.initiated_by.value,
+                    created_by_user_id=contract.created_by_user_id,
+                    buyer_name=contract.buyer_name,
+                    seller_name=contract.seller_name,
+                    state=contract.state.value,
+                    current_version=contract.current_version,
+                    terms=terms_to_json(contract.active_terms),
+                    locked_listing_id=contract.locked_listing_id,
+                    locked_at=contract.locked_at,
+                    created_at=contract.created_at,
+                    updated_at=contract.updated_at,
+                )
+            )
+            await self._session.flush()  # the versions' composite FK needs the parent first
+            for version in contract.versions:
+                self._session.add(
+                    ContractVersionModel(
+                        id=version.id,
+                        contract_id=contract.id,
+                        buyer_tenant_id=contract.buyer_tenant_id,
+                        seller_tenant_id=contract.seller_tenant_id,
+                        version_number=version.version_number,
+                        terms=terms_to_json(version.terms),
+                        created_by_user_id=version.created_by_user_id,
+                        change_reason=version.change_reason,
+                        status=version.status,
+                        approved_by_user_id=version.approved_by_user_id,
+                        created_at=version.created_at,
+                        updated_at=version.updated_at,
+                    )
+                )
+        else:  # parties and initiator are immutable (a trigger enforces it); never written here
+            row.state = contract.state.value
+            row.current_version = contract.current_version
+            row.terms = terms_to_json(contract.active_terms)
+            row.locked_listing_id = contract.locked_listing_id
+            row.locked_at = contract.locked_at
+            row.updated_at = contract.updated_at
+        await self._session.flush()

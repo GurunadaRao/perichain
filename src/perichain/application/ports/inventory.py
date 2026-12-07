@@ -6,26 +6,34 @@ from typing import Protocol
 
 
 @dataclass(frozen=True, slots=True)
-class BatchLock:
-    """Evidence that a seller's batch was reserved for an accepted contract."""
+class Reservation:
+    """Stock held for one contract. Written only in the seller's session."""
 
-    lock_id: uuid.UUID
-    tenant_id: uuid.UUID
     contract_id: uuid.UUID
-    batch_id: uuid.UUID
+    listing_id: uuid.UUID
     quantity_kg: float
 
 
 class IInventoryLockPort(Protocol):
-    """Fine-grained write port: reserve a batch once a contract is accepted."""
+    """Reserve and release a seller's listing for a contract.
 
-    async def lock_batch(
+    ``lock_listing`` must run in the seller's own session: that is what lets plain
+    tenant row-level security guard the stock. Both calls are idempotent per contract.
+    """
+
+    async def lock_listing(
         self,
         *,
-        tenant_id: uuid.UUID,
+        listing_id: uuid.UUID,
         contract_id: uuid.UUID,
-        batch_id: uuid.UUID,
+        buyer_tenant_id: uuid.UUID,
+        seller_tenant_id: uuid.UUID,
         quantity_kg: float,
-    ) -> BatchLock:
-        """Idempotently create or return the existing reservation for this contract."""
+    ) -> Reservation:
+        """Create the reservation once; ``INSUFFICIENT_STOCK`` (409) if the listing is short."""
+        ...
+
+    async def release(self, *, contract_id: uuid.UUID) -> None:
+        """Free the reservation. Either party may call it. The listing's ``reserved_kg`` is
+        derived from active reservations, so it is corrected when the seller next reads it."""
         ...
