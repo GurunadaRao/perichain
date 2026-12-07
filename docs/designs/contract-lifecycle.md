@@ -33,12 +33,15 @@ not the reason text (event payloads are not returned to parties).
 
 Cancelling a contract that holds stock after its delivery window has closed is
 recorded as `EXPIRED` instead of `CANCELLED`, so the other party can see why the
-hold ended. Nothing is cancelled automatically.
+hold ended.
+
+When a seller opens its listings, any of its offered or accepted contracts that
+still hold stock past the window are cancelled this way. There is no scheduled
+worker, so a seller who never looks keeps the hold.
 
 ## Not built, needs your decision
 
-1. **Automatic release** of lapsed holds. No scheduled worker exists.
-2. **Amendments.** May terms change after acceptance? A quantity change has to
+1. **Amendments.** May terms change after acceptance? A quantity change has to
    re-reserve stock.
 
 ## Suspension (migration 0008)

@@ -520,3 +520,42 @@ async def test_a_suspended_business_takes_on_nothing_new_but_can_cancel(db_env) 
     )
     assert (await _act(client, seller, cid, "accept", listing_id=str(seller.listing))).status_code == 400
     assert (await _act(client, seller, cid, "cancel")).json()["state"] == "CANCELLED"
+
+
+@pytest.mark.asyncio
+async def test_opening_listings_releases_only_holds_whose_window_has_passed(db_env) -> None:
+    client: httpx.AsyncClient = db_env.client
+    w = await _world(db_env, "buyer", "seller")
+    buyer, seller = w["buyer"], w["seller"]
+    await _stock(client, seller)
+
+    async def accepted() -> str:
+        cid = (await _create(client, buyer, seller, "BUYER"))["id"]
+        await _act(client, buyer, cid, "offer")
+        await _act(client, seller, cid, "accept", listing_id=str(seller.listing))
+        return cid
+
+    lapsed, live, shipped = await accepted(), await accepted(), await accepted()
+    await _act(client, seller, shipped, "ship")
+    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    async with db_env.engine.begin() as c:
+        await c.execute(
+            text("SELECT set_config('app.scope','tenant',true), set_config('app.tenant_id',:t,true)"),
+            {"t": str(seller.tenant)},
+        )
+        await c.execute(
+            text(
+                "UPDATE contracts SET terms = terms || jsonb_build_object('window_start', CAST(:start AS text), 'window_end', CAST(:end AS text)) "
+                "WHERE id IN (:a, :b)"
+            ),
+            {"start": (datetime.now(UTC) - timedelta(days=1)).isoformat(), "end": past, "a": lapsed, "b": shipped},
+        )
+
+    assert (await _listing(client, seller))["reserved_kg"] == "100.000"  # only the live one
+    states = {
+        cid: (await client.get(f"{V1}/contracts/{cid}", headers=buyer.headers)).json()["state"]
+        for cid in (lapsed, live, shipped)
+    }
+    assert states == {lapsed: "CANCELLED", live: "ACCEPTED", shipped: "IN_TRANSIT"}
+    events = (await client.get(f"{V1}/contracts/{lapsed}/events", headers=buyer.headers)).json()
+    assert events["items"][-1]["action"] == "EXPIRED" and events["chain_valid"] is True

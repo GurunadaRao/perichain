@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.api.dependencies.auth import require_permissions
-from perichain.api.dependencies.container import RegistryUseCases, get_registry_use_cases
+from perichain.api.dependencies.container import (
+    ContractUseCases,
+    RegistryUseCases,
+    get_contract_use_cases,
+    get_registry_use_cases,
+    get_request_db_session,
+)
 from perichain.api.v1.registry.schemas import (
     ListingRequest,
     ListingResponse,
@@ -59,7 +66,12 @@ async def upsert_listing(
 async def list_listings(
     claims: AccessTokenClaims = _MANAGE,
     use_cases: RegistryUseCases = Depends(get_registry_use_cases),
+    contracts: ContractUseCases = Depends(get_contract_use_cases),
+    session: AsyncSession | None = Depends(get_request_db_session),
 ) -> list[ListingResponse]:
+    """Your stock. Also releases holds on contracts whose delivery window has passed."""
+    if session is not None:  # contracts exist only on PostgreSQL
+        await contracts.release_lapsed.execute(tenant_id=claims.tenant_id, actor_user_id=claims.subject)
     return [
         ListingResponse.model_validate(item)
         for item in await use_cases.list_listings.execute(claims.tenant_id)

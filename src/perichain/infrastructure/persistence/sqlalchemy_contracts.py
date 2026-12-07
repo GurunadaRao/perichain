@@ -129,6 +129,19 @@ class SQLAlchemyContractRepository(IContractRepository):
             statement = statement.where(ContractModel.state == state.value)
         return int((await self._session.execute(statement)).scalar_one())
 
+    async def list_held_by_seller(self) -> list[Contract]:
+        statement = (
+            select(ContractModel)
+            .where(
+                ContractModel.seller_tenant_id == _CALLER,
+                ContractModel.state.in_((ContractState.OFFERED.value, ContractState.ACCEPTED.value)),
+                ContractModel.locked_listing_id.is_not(None),
+            )
+            .order_by(ContractModel.id)  # one lock order, so two sweeps cannot deadlock
+        )
+        rows = (await self._session.execute(statement)).scalars().all()
+        return [_to_domain(row) for row in rows]
+
     async def list_disputed(self, *, limit: int, offset: int) -> list[Contract]:
         """Open disputes, oldest first. Only the platform scope sees other tenants' rows."""
         statement = (

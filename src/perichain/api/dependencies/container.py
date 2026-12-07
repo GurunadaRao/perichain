@@ -19,6 +19,7 @@ from perichain.application.contracts.use_cases import (
     OfferContractUseCase,
     ReceiveContractUseCase,
     RejectContractUseCase,
+    ReleaseLapsedHoldsUseCase,
     ResolveDisputeUseCase,
     ShipContractUseCase,
 )
@@ -110,6 +111,7 @@ class ContractUseCases:
     dispute: DisputeContractUseCase
     disputes: ListDisputesUseCase
     resolve: ResolveDisputeUseCase
+    release_lapsed: ReleaseLapsedHoldsUseCase
     get: GetContractUseCase
     list: ListContractsUseCase
     events: ListContractEventsUseCase
@@ -264,6 +266,9 @@ def get_contract_use_cases(
         dispute=DisputeContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
         disputes=ListDisputesUseCase(contracts=contracts, events=events),
         resolve=ResolveDisputeUseCase(contracts=contracts, events=events),
+        release_lapsed=ReleaseLapsedHoldsUseCase(
+            contracts=contracts, events=events, inventory=inventory, project=project
+        ),
         get=GetContractUseCase(contracts=contracts),
         list=ListContractsUseCase(contracts=contracts),
         events=ListContractEventsUseCase(contracts=contracts, events=events),

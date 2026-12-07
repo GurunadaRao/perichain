@@ -122,6 +122,10 @@ class IContractReader(Protocol):
 
     async def count_for_participant(self, *, state: ContractState | None = None) -> int: ...
 
+    async def list_held_by_seller(self) -> list[Contract]:
+        """The current tenant's sales that still hold stock (not yet shipped or closed)."""
+        ...
+
     async def list_disputed(self, *, limit: int, offset: int) -> list[Contract]: ...
 
 
