@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from perichain.application.identity.audit import record_audit_event
 from perichain.application.identity.dto import RegisteredUser, RegisterUserCommand
 from perichain.application.ports.identity import IAuditSink, IPasswordHasher
@@ -12,6 +14,9 @@ from perichain.domain.common.events import AuditAction
 from perichain.domain.identity.models import Tenant, User
 from perichain.domain.identity.registration import RegistrationApplication
 from perichain.domain.identity.value_objects import EmailAddress, PhoneNumber
+
+# How long an unverified registration holds its phone number against a new one.
+PHONE_CLAIM_TTL = timedelta(hours=24)
 
 
 class RegisterUserUseCase:
@@ -72,8 +77,11 @@ class RegisterUserUseCase:
             verification_status=user.verification_status.value,
         )
 
-        if await self._users.email_exists(email) or await self._users.phone_exists(phone):
+        if await self._users.email_exists(email):
             return result  # identical to success; ids are fresh and refer to nothing
+        await self._release_stale_claim(phone)
+        if await self._users.phone_exists(phone):
+            return result
 
         await self._tenants.save(tenant)
         await self._users.save(user)
@@ -107,3 +115,19 @@ class RegisterUserUseCase:
             payload={"step": application.step.value},
         )
         return result
+
+    async def _release_stale_claim(self, phone: PhoneNumber) -> None:
+        cutoff = datetime.now(UTC) - PHONE_CLAIM_TTL
+        holder = await self._users.stale_phone_claim(phone, created_before=cutoff)
+        if holder is None:
+            return
+        holder.release_phone()
+        await self._users.save(holder)
+        await record_audit_event(
+            self._audit,
+            tenant_id=holder.tenant_id,
+            actor_user_id=holder.id,
+            action=AuditAction.PHONE_RELEASED,
+            entity_type="User",
+            entity_id=holder.id,
+        )

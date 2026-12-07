@@ -134,3 +134,41 @@ async def test_two_simultaneous_registrations_for_one_number_leave_exactly_one_o
     users = await _scalar(db_env, "SELECT count(*) FROM users")
     tenants = await _scalar(db_env, "SELECT count(*) FROM tenants WHERE id <> :s", s=uuid.UUID(int=0))
     assert tenants == users == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unverified_number_is_released_after_24_hours_and_not_before(db_env) -> None:
+    from sqlalchemy import text
+
+    from tests.helpers import register_payload
+
+    phone = "+919800099999"
+
+    async def system(sql: str) -> list:
+        async with db_env.engine.begin() as c:
+            await c.execute(text("SELECT set_config('app.scope','system',true)"))
+            result = await c.execute(text(sql))
+            return list(result) if result.returns_rows else []
+
+    async def register(email: str) -> None:
+        body = register_payload(email=email, tenant_name=email, phone_number=phone)
+        assert (await db_env.client.post("/api/v1/auth/register", json=body)).status_code == 201
+
+    async def holder() -> str:
+        return (await system(f"SELECT email FROM users WHERE phone_number = '{phone}'"))[0][0]
+
+    await register("squatter@example.com")
+    await register("early@example.com")  # too soon: same response, nothing stored
+    assert await holder() == "squatter@example.com"
+    assert len(await system("SELECT 1 FROM users")) == 1
+
+    await system("UPDATE users SET created_at = now() - interval '25 hours'")
+    await register("owner@example.com")
+    assert await holder() == "owner@example.com"
+    released = await system("SELECT phone_number FROM users WHERE email = 'squatter@example.com'")
+    assert released[0][0].startswith("+999")
+    assert len(await system("SELECT 1 FROM audit_events WHERE action = 'PHONE_RELEASED'")) == 1
+
+    await system("UPDATE users SET created_at = now() - interval '25 hours', is_phone_verified = true")
+    await register("later@example.com")  # a verified number is never taken away
+    assert await holder() == "owner@example.com"

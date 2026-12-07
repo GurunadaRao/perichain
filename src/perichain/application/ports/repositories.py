@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from perichain.domain.catalog.models import CounterpartyCandidate
@@ -46,6 +47,11 @@ class IUserReader(Protocol):
 
     async def phone_exists(self, phone: PhoneNumber, *, excluding_user_id: uuid.UUID | None = None) -> bool:
         """Global check (like ``email_exists``); needs system scope to see every tenant."""
+        ...
+
+    async def stale_phone_claim(self, phone: PhoneNumber, *, created_before: datetime) -> User | None:
+        """A still-pending account that holds ``phone``, never verified it and is old enough
+        to lose it. Global, so it needs system scope."""
         ...
 
     async def list_for_tenant(self, tenant_id: uuid.UUID, *, limit: int, offset: int) -> list[User]: ...

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from datetime import datetime
 
 from perichain.application.ports.repositories import (
     IBusinessProfileRepository,
@@ -11,7 +12,7 @@ from perichain.application.ports.repositories import (
     IUserRepository,
 )
 from perichain.domain.common.exceptions import RegistrationRejectedException
-from perichain.domain.identity.models import Tenant, User
+from perichain.domain.identity.models import Tenant, User, UserStatus
 from perichain.domain.identity.registration import OnboardingStep, RegistrationApplication
 from perichain.domain.identity.value_objects import EmailAddress, PhoneNumber
 from perichain.domain.registry.listing import Listing
@@ -61,6 +62,17 @@ class InMemoryUserRepository(IUserRepository):
         return any(
             u.phone_number == phone and u.id != excluding_user_id for u in self._by_email.values()
         )
+
+    async def stale_phone_claim(self, phone: PhoneNumber, *, created_before: datetime) -> User | None:
+        for u in self._by_email.values():
+            if (
+                u.phone_number == phone
+                and not u.is_phone_verified
+                and u.status is UserStatus.PENDING_VERIFICATION
+                and u.created_at < created_before
+            ):
+                return u
+        return None
 
     async def list_for_tenant(self, tenant_id: uuid.UUID, *, limit: int, offset: int) -> list[User]:
         return list(self._items.get(tenant_id, {}).values())[offset : offset + limit]

@@ -165,6 +165,11 @@ class User(BaseEntity):
         self.phone_number = phone
         self.reset_phone_verification()
 
+    def release_phone(self) -> None:
+        """Gives up a number never verified. The column is required and unique, so it gets an
+        unroutable stand-in (+999 is not an assigned country code)."""
+        self.change_phone(PhoneNumber(f"+999{self.id.int % 10**11:011d}"))
+
     def verify_phone(self) -> None:
         self.is_phone_verified = True
         if self.verification_status == UserVerificationStatus.PENDING:

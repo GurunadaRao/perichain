@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -132,6 +133,21 @@ class SQLAlchemyUserRepository(IUserRepository):
         if excluding_user_id is not None:
             query = query.where(UserModel.id != excluding_user_id)
         return int((await self._session.execute(query)).scalar_one()) > 0
+
+    async def stale_phone_claim(self, phone: PhoneNumber, *, created_before: datetime) -> User | None:
+        row = (
+            await self._session.execute(
+                select(UserModel)
+                .where(
+                    UserModel.phone_number == phone.value,
+                    UserModel.is_phone_verified.is_(False),
+                    UserModel.status == UserStatus.PENDING_VERIFICATION.value,
+                    UserModel.created_at < created_before,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        return _user_to_domain(row) if row else None
 
     async def list_for_tenant(self, tenant_id: uuid.UUID, *, limit: int, offset: int) -> list[User]:
         rows = (
