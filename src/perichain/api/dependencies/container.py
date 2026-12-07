@@ -15,7 +15,9 @@ from perichain.application.contracts.use_cases import (
     ListContractEventsUseCase,
     ListContractsUseCase,
     OfferContractUseCase,
+    ReceiveContractUseCase,
     RejectContractUseCase,
+    ShipContractUseCase,
 )
 from perichain.application.identity.authenticate import (
     AuthenticateUserUseCase,
@@ -98,6 +100,8 @@ class ContractUseCases:
     accept: AcceptContractUseCase
     reject: RejectContractUseCase
     cancel: CancelContractUseCase
+    ship: ShipContractUseCase
+    receive: ReceiveContractUseCase
     get: GetContractUseCase
     list: ListContractsUseCase
     events: ListContractEventsUseCase
@@ -244,6 +248,8 @@ def get_contract_use_cases(
         accept=AcceptContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
         reject=RejectContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
         cancel=CancelContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        ship=ShipContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        receive=ReceiveContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
         get=GetContractUseCase(contracts=contracts),
         list=ListContractsUseCase(contracts=contracts),
         events=ListContractEventsUseCase(contracts=contracts, events=events),

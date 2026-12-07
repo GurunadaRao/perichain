@@ -7,7 +7,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.ports.inventory import IInventoryLockPort, Reservation
-from perichain.domain.common.exceptions import EntityNotFoundException, InsufficientStockException
+from perichain.domain.common.exceptions import (
+    EntityNotFoundException,
+    InsufficientStockException,
+    InvariantViolationException,
+)
 from perichain.infrastructure.database.models import ListingModel, ReservationModel
 
 # A listing's reserved_kg is always the sum of its ACTIVE reservations. Running this before
@@ -77,6 +81,29 @@ class SQLAlchemyInventoryLock(IInventoryLockPort):
             if held.scalar_one_or_none() is None:
                 raise InsufficientStockException()  # the request's transaction rolls back
         return Reservation(contract_id=contract_id, listing_id=listing_id, quantity_kg=quantity_kg)
+
+    async def consume(self, *, contract_id: uuid.UUID) -> None:
+        # ponytail: a consumed reservation is stored as RELEASED; the SHIPPED event is the record.
+        # Add a CONSUMED status if stock reporting ever needs to tell the two apart.
+        row = (
+            await self._session.execute(
+                update(ReservationModel)
+                .where(ReservationModel.contract_id == contract_id, ReservationModel.status == "ACTIVE")
+                .values(status="RELEASED", updated_at=func.now())
+                .returning(ReservationModel.listing_id, ReservationModel.quantity_kg)
+            )
+        ).first()
+        if row is None:
+            raise InvariantViolationException("No stock is reserved for this contract.")
+        await reconcile_reserved(self._session)  # first: reserved_kg may never exceed available_kg
+        taken = await self._session.execute(
+            update(ListingModel)
+            .where(ListingModel.id == row.listing_id, ListingModel.available_kg >= row.quantity_kg)
+            .values(available_kg=ListingModel.available_kg - row.quantity_kg, updated_at=func.now())
+            .returning(ListingModel.id)
+        )
+        if taken.scalar_one_or_none() is None:
+            raise InsufficientStockException()
 
     async def release(self, *, contract_id: uuid.UUID) -> None:
         await self._session.execute(

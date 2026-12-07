@@ -432,3 +432,30 @@ async def test_creation_errors_listing_and_the_state_filter(db_env) -> None:
     drafts = (await client.get(f"{V1}/contracts?state=DRAFT", headers=seller.headers)).json()
     assert [i["id"] for i in drafts["items"]] == [first] and drafts["total"] == 1
     assert (await client.get(f"{V1}/contracts?limit=0", headers=buyer.headers)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_shipping_takes_the_stock_once_and_receipt_fulfils(db_env) -> None:
+    client: httpx.AsyncClient = db_env.client
+    w = await _world(db_env, "buyer", "seller", "outsider")
+    buyer, seller, outsider = w["buyer"], w["seller"], w["outsider"]
+    await _stock(client, seller, "100")  # the whole listing, so reserved == available
+
+    cid = (await _create(client, buyer, seller, "BUYER"))["id"]
+    await _act(client, buyer, cid, "offer")
+    await _act(client, seller, cid, "accept", listing_id=str(seller.listing))
+    assert (await _act(client, outsider, cid, "ship")).status_code == 404
+    assert (await _act(client, buyer, cid, "ship")).status_code == 400
+
+    for _ in range(2):  # a repeat must not take the stock twice
+        shipped = await _act(client, seller, cid, "ship")
+        assert shipped.status_code == 200, shipped.text
+    mine = await _listing(client, seller)
+    assert (mine["available_kg"], mine["reserved_kg"]) == ("0.000", "0.000")
+    assert (await _act(client, buyer, cid, "cancel")).status_code >= 400
+
+    assert (await _act(client, seller, cid, "receive")).status_code == 400
+    assert (await _act(client, buyer, cid, "receive")).json()["state"] == "FULFILLED"
+    events = (await client.get(f"{V1}/contracts/{cid}/events", headers=seller.headers)).json()
+    assert [e["action"] for e in events["items"]][-2:] == ["SHIPPED", "RECEIVED"]
+    assert events["chain_valid"] is True

@@ -288,6 +288,49 @@ class CancelContractUseCase(_ActionUseCase):
         )
 
 
+class ShipContractUseCase(_ActionUseCase):
+    """Seller's session: the reserved stock leaves the listing."""
+
+    async def execute(
+        self, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, contract_id: uuid.UUID
+    ) -> ContractResult:
+        async def act(contract: Contract, _party: Party) -> ContractEvent:
+            return contract.ship(
+                actor_tenant_id=tenant_id, actor_user_id=actor_user_id, head=await self._events.head(contract.id)
+            )
+
+        async def after(contract: Contract, _party: Party) -> None:
+            await self._inventory.consume(contract_id=contract.id)
+            await self._project.execute(contract.seller_tenant_id)
+
+        return await self._run(
+            tenant_id=tenant_id,
+            contract_id=contract_id,
+            already=lambda c, p: c.state is ContractState.IN_TRANSIT and p is Party.SELLER,
+            act=act,
+            after=after,
+        )
+
+
+class ReceiveContractUseCase(_ActionUseCase):
+    """Buyer confirms delivery; the contract is fulfilled."""
+
+    async def execute(
+        self, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, contract_id: uuid.UUID
+    ) -> ContractResult:
+        async def act(contract: Contract, _party: Party) -> ContractEvent:
+            return contract.receive(
+                actor_tenant_id=tenant_id, actor_user_id=actor_user_id, head=await self._events.head(contract.id)
+            )
+
+        return await self._run(
+            tenant_id=tenant_id,
+            contract_id=contract_id,
+            already=lambda c, p: c.state is ContractState.FULFILLED and p is Party.BUYER,
+            act=act,
+        )
+
+
 class GetContractUseCase:
     def __init__(self, *, contracts: IContractRepository) -> None:
         self._contracts = contracts
@@ -349,5 +392,7 @@ __all__ = [
     "ListContractEventsUseCase",
     "ListContractsUseCase",
     "OfferContractUseCase",
+    "ReceiveContractUseCase",
     "RejectContractUseCase",
+    "ShipContractUseCase",
 ]

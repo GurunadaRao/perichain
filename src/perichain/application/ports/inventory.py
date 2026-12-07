@@ -33,6 +33,10 @@ class IInventoryLockPort(Protocol):
         """Create the reservation once; ``INSUFFICIENT_STOCK`` (409) if the listing is short."""
         ...
 
+    async def consume(self, *, contract_id: uuid.UUID) -> None:
+        """The reserved goods left the seller: take them off the listing. Seller's session only."""
+        ...
+
     async def release(self, *, contract_id: uuid.UUID) -> None:
         """Free the reservation. Either party may call it. The listing's ``reserved_kg`` is
         derived from active reservations, so it is corrected when the seller next reads it."""

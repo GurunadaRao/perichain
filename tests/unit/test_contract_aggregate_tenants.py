@@ -210,3 +210,26 @@ def test_event_hash_ignores_the_database_timestamp() -> None:
     d = make(Party.BUYER)
     stamped = replace(d.events[0], occurred_at=datetime.now(UTC))
     assert stamped.compute_hash() == d.events[0].hash and verify_chain([stamped])
+
+
+@BOTH
+def test_seller_ships_then_buyer_receives(initiated_by: Party) -> None:
+    d = make(initiated_by)
+    offer(d)
+    d.push(d.contract.accept(actor_tenant_id=d.other, actor_user_id=d.user, head=d.head()))
+
+    def act(step, tenant):  # type: ignore[no-untyped-def]
+        return step(actor_tenant_id=tenant, actor_user_id=d.user, head=d.head())
+
+    with pytest.raises(InvariantViolationException):
+        act(d.contract.ship, d.buyer)
+    with pytest.raises(InvariantViolationException):
+        act(d.contract.receive, d.buyer)  # nothing has shipped yet
+    d.push(act(d.contract.ship, d.seller))
+    with pytest.raises(InvalidStateTransitionException):
+        act(d.contract.cancel, d.buyer)  # too late to back out
+    with pytest.raises(InvariantViolationException):
+        act(d.contract.receive, d.seller)
+    d.push(act(d.contract.receive, d.buyer))
+    assert d.contract.state is ContractState.FULFILLED
+    assert verify_chain(d.events)

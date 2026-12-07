@@ -153,3 +153,29 @@ async def cancel_contract(
         command=_action(payload),
     )
     return ContractResponse.model_validate(result)
+
+
+@router.post("/{contract_id}/ship", response_model=ContractResponse)
+async def ship_contract(
+    contract_id: uuid.UUID,
+    claims: AccessTokenClaims = _WRITE,
+    use_cases: ContractUseCases = Depends(get_contract_use_cases),
+) -> ContractResponse:
+    """The seller hands the goods over; the reserved stock leaves the listing."""
+    result = await use_cases.ship.execute(
+        tenant_id=claims.tenant_id, actor_user_id=claims.subject, contract_id=contract_id
+    )
+    return ContractResponse.model_validate(result)
+
+
+@router.post("/{contract_id}/receive", response_model=ContractResponse)
+async def receive_contract(
+    contract_id: uuid.UUID,
+    claims: AccessTokenClaims = _WRITE,
+    use_cases: ContractUseCases = Depends(get_contract_use_cases),
+) -> ContractResponse:
+    """The buyer confirms delivery, completing the contract."""
+    result = await use_cases.receive.execute(
+        tenant_id=claims.tenant_id, actor_user_id=claims.subject, contract_id=contract_id
+    )
+    return ContractResponse.model_validate(result)

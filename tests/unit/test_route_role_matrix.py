@@ -63,6 +63,8 @@ ROUTE_ACCESS: dict[tuple[str, str], str] = {
     ("POST", f"{V1}/contracts/{{contract_id}}/accept"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/reject"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/cancel"): AUTHENTICATED,
+    ("POST", f"{V1}/contracts/{{contract_id}}/ship"): AUTHENTICATED,
+    ("POST", f"{V1}/contracts/{{contract_id}}/receive"): AUTHENTICATED,
 }
 
 # Framework-generated documentation routes (closed in staging/production).

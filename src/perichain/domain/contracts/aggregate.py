@@ -170,6 +170,14 @@ class Contract(BaseEntity):
                 details=[{"field": "actor", "issue": "Actor initiated the contract."}],
             )
 
+    def _require_party(self, tenant_id: uuid.UUID, party: Party) -> None:
+        if self._party(tenant_id) is not party:
+            raise InvariantViolationException(
+                f"Only the {party.value.lower()} can do this.",
+                code=f"NOT_CONTRACT_{party.value}",
+                details=[{"field": "actor", "issue": f"Actor is not the {party.value.lower()}."}],
+            )
+
     def _lock(self, listing_id: uuid.UUID) -> None:
         self.locked_listing_id = listing_id
         self.locked_at = datetime.now(UTC)
@@ -242,6 +250,30 @@ class Contract(BaseEntity):
             actor_user_id=actor_user_id,
             head=head,
             reason=reason,
+        )
+
+    def ship(self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead) -> ContractEvent:
+        """The seller hands the goods over. No cancelling after this."""
+        self._require_party(actor_tenant_id, Party.SELLER)
+        self._require_state(ContractState.ACCEPTED)
+        return self.transition_to(
+            ContractState.IN_TRANSIT,
+            action="SHIPPED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+        )
+
+    def receive(self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead) -> ContractEvent:
+        """The buyer confirms the goods arrived, which completes the contract."""
+        self._require_party(actor_tenant_id, Party.BUYER)
+        self._require_state(ContractState.IN_TRANSIT)
+        return self.transition_to(
+            ContractState.FULFILLED,
+            action="RECEIVED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
         )
 
     # ------------------------------------------------------------------
