@@ -52,6 +52,8 @@ ROUTE_ACCESS: dict[tuple[str, str], str] = {
     ("GET", f"{V1}/admin/registrations"): PLATFORM_ADMIN,
     ("POST", f"{V1}/admin/registrations/{{application_id}}/approve"): PLATFORM_ADMIN_ACTION,
     ("POST", f"{V1}/admin/registrations/{{application_id}}/reject"): PLATFORM_ADMIN_ACTION,
+    ("POST", f"{V1}/admin/businesses/{{tenant_id}}/suspend"): PLATFORM_ADMIN_ACTION,
+    ("POST", f"{V1}/admin/businesses/{{tenant_id}}/reinstate"): PLATFORM_ADMIN_ACTION,
     ("POST", f"{V1}/catalog/match-demand"): AUTHENTICATED,
     ("GET", f"{V1}/registry/profile"): AUTHENTICATED,
     ("PUT", f"{V1}/registry/profile"): AUTHENTICATED,
@@ -93,6 +95,7 @@ def _concrete(path: str) -> str:
         path.replace("{user_id}", str(uuid.uuid4()))
         .replace("{application_id}", str(uuid.uuid4()))
         .replace("{contract_id}", str(uuid.uuid4()))
+        .replace("{tenant_id}", str(uuid.uuid4()))
     )
 
 

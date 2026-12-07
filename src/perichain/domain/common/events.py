@@ -30,6 +30,8 @@ class AuditAction(str, Enum):
     ONBOARDING_SUBMITTED = "ONBOARDING_SUBMITTED"
     ONBOARDING_APPROVED = "ONBOARDING_APPROVED"
     ONBOARDING_REJECTED = "ONBOARDING_REJECTED"
+    BUSINESS_SUSPENDED = "BUSINESS_SUSPENDED"
+    BUSINESS_REINSTATED = "BUSINESS_REINSTATED"
 
     # Phase 3 — contract lifecycle and business social network. These actions are
     # deliberately part of the domain vocabulary so every use case emits the same

@@ -35,3 +35,13 @@ not the reason text (event payloads are not returned to parties).
    scheduled worker, which the backend does not have.
 2. **Amendments.** May terms change after acceptance? A quantity change has to
    re-reserve stock.
+
+## Suspension (migration 0008)
+
+`POST /admin/businesses/{tenant_id}/suspend` and `/reinstate` (reason required,
+audited). A suspended business leaves search and cannot create, offer or accept
+contracts or change listings; it can still cancel, ship, receive and dispute. The
+database refuses any status change from outside platform scope.
+
+Limit: a counterparty can still accept an offer the business sent before it was
+suspended, because one tenant cannot read another's status.

@@ -207,3 +207,42 @@ async def test_search_time_at_100k_candidates_is_measured(db_env) -> None:
         assert response.status_code == 200, response.text
     print(f"\nSEARCH_MS_AT_100K runs={[round(x) for x in elapsed]}")
     assert response.json()["items"]
+
+
+@pytest.mark.asyncio
+async def test_admin_suspends_and_reinstates_and_a_business_cannot_do_it_itself(db_env) -> None:
+    client: httpx.AsyncClient = db_env.client
+    _, tenant = await _submitted(client, "guard@example.com")
+
+    async def as_tenant(sql: str) -> None:
+        async with db_env.engine.begin() as c:
+            await c.execute(
+                text("SELECT set_config('app.scope','tenant',true), set_config('app.tenant_id',:t,true)"),
+                {"t": str(tenant)},
+            )
+            await c.execute(text(sql))
+
+    with pytest.raises(DBAPIError):  # verifying itself while awaiting review
+        await as_tenant("UPDATE business_profiles SET status='VERIFIED'")
+
+    admin = await _approve_all(client, db_env)
+    owner = await _stock(client, "guard@example.com")
+    rows = "SELECT count(*) FROM match_candidates WHERE tenant_id = :t"
+
+    async def admin_does(verb: str) -> httpx.Response:
+        url = f"{V1}/admin/businesses/{tenant}/{verb}"
+        return await client.post(url, json={"reason": "Document check"}, headers=admin)
+
+    assert (await admin_does("reinstate")).status_code == 400  # not suspended
+    assert (await admin_does("suspend")).json()["status"] == "SUSPENDED"
+    assert await _scalar(db_env, rows, scope="platform", t=tenant) == 0
+    with pytest.raises(DBAPIError):  # un-suspending itself
+        await as_tenant("UPDATE business_profiles SET status='VERIFIED'")
+    blocked = await client.post(
+        f"{V1}/registry/listings", json={"product_category": "GRAIN", "available_kg": "5"}, headers=owner
+    )
+    assert blocked.status_code == 400
+
+    assert (await admin_does("reinstate")).json()["status"] == "VERIFIED"
+    assert (await client.get(f"{V1}/registry/listings", headers=owner)).status_code == 200
+    assert await _scalar(db_env, rows, scope="platform", t=tenant) == 1

@@ -8,10 +8,13 @@ from perichain.api.dependencies.auth import require_permissions
 from perichain.api.dependencies.container import (
     ContractUseCases,
     IdentityUseCases,
+    RegistryUseCases,
     get_contract_use_cases,
     get_identity_use_cases,
+    get_registry_use_cases,
 )
 from perichain.api.v1.admin.schemas import (
+    BusinessStatusResponse,
     DisputeResponse,
     RegistrationReviewListResponse,
     RegistrationReviewResponse,
@@ -93,3 +96,31 @@ async def resolve_dispute(
         note=payload.note,
     )
     return ResolveDisputeResponse(id=contract_id, state=state.value)
+
+
+@router.post("/businesses/{tenant_id}/suspend", response_model=BusinessStatusResponse)
+async def suspend_business(
+    tenant_id: uuid.UUID,
+    payload: RejectRequest,
+    admin: AccessTokenClaims = _REVIEW,
+    use_cases: RegistryUseCases = Depends(get_registry_use_cases),
+) -> BusinessStatusResponse:
+    """Remove a business from search and new contracts."""
+    profile = await use_cases.set_suspension.execute(
+        tenant_id=tenant_id, admin_id=admin.subject, suspend=True, reason=payload.reason
+    )
+    return BusinessStatusResponse(tenant_id=tenant_id, status=profile.status.value)
+
+
+@router.post("/businesses/{tenant_id}/reinstate", response_model=BusinessStatusResponse)
+async def reinstate_business(
+    tenant_id: uuid.UUID,
+    payload: RejectRequest,
+    admin: AccessTokenClaims = _REVIEW,
+    use_cases: RegistryUseCases = Depends(get_registry_use_cases),
+) -> BusinessStatusResponse:
+    """Lift a suspension."""
+    profile = await use_cases.set_suspension.execute(
+        tenant_id=tenant_id, admin_id=admin.subject, suspend=False, reason=payload.reason
+    )
+    return BusinessStatusResponse(tenant_id=tenant_id, status=profile.status.value)

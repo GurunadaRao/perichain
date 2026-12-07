@@ -172,7 +172,28 @@ class _ActionUseCase:
             await self._project.execute(contract.seller_tenant_id)
 
 
-class OfferContractUseCase(_ActionUseCase):
+class _CommitUseCase(_ActionUseCase):
+    """Actions that take on a new obligation: a suspended business may not."""
+
+    def __init__(
+        self,
+        *,
+        profiles: IBusinessProfileRepository,
+        contracts: IContractRepository,
+        events: IContractEventLog,
+        inventory: IInventoryLockPort,
+        project: ProjectMatchCandidatesUseCase,
+    ) -> None:
+        super().__init__(contracts=contracts, events=events, inventory=inventory, project=project)
+        self._profiles = profiles
+
+    async def _require_verified(self, tenant_id: uuid.UUID) -> None:
+        mine = await self._profiles.get_for_tenant(tenant_id)
+        if mine is None or mine.status is not ProfileStatus.VERIFIED:
+            raise InvariantViolationException("Your business is not currently approved.")
+
+
+class OfferContractUseCase(_CommitUseCase):
     """The initiating party sends its draft. A seller reserves stock at this point."""
 
     async def execute(
@@ -184,6 +205,7 @@ class OfferContractUseCase(_ActionUseCase):
         command: ContractActionCommand,
     ) -> ContractResult:
         async def act(contract: Contract, party: Party) -> ContractEvent:
+            await self._require_verified(tenant_id)
             head = await self._events.head(contract.id)
             return contract.offer(
                 actor_tenant_id=tenant_id,
@@ -205,7 +227,7 @@ class OfferContractUseCase(_ActionUseCase):
         )
 
 
-class AcceptContractUseCase(_ActionUseCase):
+class AcceptContractUseCase(_CommitUseCase):
     """The other party signs. A seller accepting a buyer's offer reserves stock here."""
 
     async def execute(
@@ -217,6 +239,7 @@ class AcceptContractUseCase(_ActionUseCase):
         command: ContractActionCommand,
     ) -> ContractResult:
         async def act(contract: Contract, party: Party) -> ContractEvent:
+            await self._require_verified(tenant_id)
             head = await self._events.head(contract.id)
             return contract.accept(
                 actor_tenant_id=tenant_id,

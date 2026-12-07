@@ -48,6 +48,7 @@ from perichain.application.registry.use_cases import (
     GetProfileUseCase,
     ListListingsUseCase,
     ProjectMatchCandidatesUseCase,
+    SetSuspensionUseCase,
     UpdateLocationUseCase,
     UpsertListingUseCase,
 )
@@ -92,6 +93,7 @@ class RegistryUseCases:
     update_location: UpdateLocationUseCase
     upsert_listing: UpsertListingUseCase
     list_listings: ListListingsUseCase
+    set_suspension: SetSuspensionUseCase
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +228,9 @@ def get_registry_use_cases(
         ),
         upsert_listing=UpsertListingUseCase(profiles=profiles, listings=listings, project=project),
         list_listings=ListListingsUseCase(listings=listings, project=project),
+        set_suspension=SetSuspensionUseCase(
+            profiles=profiles, project=project, audit=services.audit_factory(db_session)
+        ),
     )
 
 
@@ -250,8 +255,8 @@ def get_contract_use_cases(
             profiles=profiles,
             directory=services.directory_factory(db_session),
         ),
-        offer=OfferContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
-        accept=AcceptContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
+        offer=OfferContractUseCase(profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project),
+        accept=AcceptContractUseCase(profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project),
         reject=RejectContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
         cancel=CancelContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
         ship=ShipContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),

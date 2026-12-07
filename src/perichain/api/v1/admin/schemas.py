@@ -66,3 +66,8 @@ class ResolveDisputeRequest(BaseModel):
 class ResolveDisputeResponse(BaseModel):
     id: uuid.UUID
     state: str
+
+
+class BusinessStatusResponse(BaseModel):
+    tenant_id: uuid.UUID
+    status: str

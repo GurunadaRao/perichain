@@ -503,3 +503,20 @@ async def test_the_platform_sees_a_contract_only_once_disputed_and_settles_it(db
         ("DISPUTED", "BUYER"), ("RESOLVED", "PLATFORM")
     ]
     assert events["chain_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_suspended_business_takes_on_nothing_new_but_can_cancel(db_env) -> None:
+    client: httpx.AsyncClient = db_env.client
+    w = await _world(db_env, "buyer", "seller")
+    buyer, seller = w["buyer"], w["seller"]
+    await _stock(client, seller)
+    admin = await _login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    cid = (await _create(client, buyer, seller, "BUYER"))["id"]
+    await _act(client, buyer, cid, "offer")
+
+    await client.post(
+        f"{V1}/admin/businesses/{seller.tenant}/suspend", json={"reason": "Fraud report"}, headers=admin
+    )
+    assert (await _act(client, seller, cid, "accept", listing_id=str(seller.listing))).status_code == 400
+    assert (await _act(client, seller, cid, "cancel")).json()["state"] == "CANCELLED"

@@ -3,7 +3,9 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
+from perichain.application.identity.audit import record_audit_event
 from perichain.application.ports.geocoding import IGeocoder
+from perichain.application.ports.identity import IAuditSink
 from perichain.application.ports.repositories import (
     IBusinessProfileRepository,
     ICandidateProjection,
@@ -11,6 +13,7 @@ from perichain.application.ports.repositories import (
 )
 from perichain.domain.catalog.matching import category_vector
 from perichain.domain.catalog.models import CounterpartyCandidate
+from perichain.domain.common.events import AuditAction
 from perichain.domain.common.exceptions import EntityNotFoundException, InvariantViolationException
 from perichain.domain.common.value_objects import GeoCoordinates
 from perichain.domain.registry.listing import Listing
@@ -165,3 +168,47 @@ class ListListingsUseCase:
         items = await self._listings.list_for_tenant(tenant_id)
         await self._project.execute(tenant_id)
         return items
+
+
+class SetSuspensionUseCase:
+    """Platform admin suspends or reinstates a business (platform-scope session).
+
+    Suspension removes it from search at once. The platform cannot read a business's
+    stock, so after reinstatement its search rows return when it next opens its listings.
+    Contracts already accepted are left to their parties.
+    """
+
+    def __init__(
+        self,
+        *,
+        profiles: IBusinessProfileRepository,
+        project: ProjectMatchCandidatesUseCase,
+        audit: IAuditSink,
+    ) -> None:
+        self._profiles = profiles
+        self._project = project
+        self._audit = audit
+
+    async def execute(
+        self, *, tenant_id: uuid.UUID, admin_id: uuid.UUID, suspend: bool, reason: str
+    ) -> BusinessProfile:
+        profile = await self._profiles.get_for_tenant(tenant_id)
+        if profile is None:
+            raise EntityNotFoundException("Business profile", tenant_id)
+        if suspend:
+            profile.suspend()
+        else:
+            profile.reinstate()
+        await self._profiles.save(profile)
+        if suspend:
+            await self._project.execute(tenant_id)
+        await record_audit_event(
+            self._audit,
+            tenant_id=tenant_id,
+            actor_user_id=admin_id,
+            action=AuditAction.BUSINESS_SUSPENDED if suspend else AuditAction.BUSINESS_REINSTATED,
+            entity_type="BusinessProfile",
+            entity_id=profile.id,
+            payload={"reason": reason},
+        )
+        return profile

@@ -84,3 +84,17 @@ class BusinessProfile(BaseEntity):
     def verify(self) -> None:
         self.status = ProfileStatus.VERIFIED
         self.updated_at = datetime.now(UTC)
+
+    def suspend(self) -> None:
+        self._move(ProfileStatus.VERIFIED, ProfileStatus.SUSPENDED)
+
+    def reinstate(self) -> None:
+        self._move(ProfileStatus.SUSPENDED, ProfileStatus.VERIFIED)
+
+    def _move(self, expected: ProfileStatus, new: ProfileStatus) -> None:
+        if self.status is not expected:
+            raise InvariantViolationException(
+                f"Business must be {expected.value} (current status: {self.status.value})."
+            )
+        self.status = new
+        self.updated_at = datetime.now(UTC)
