@@ -264,3 +264,20 @@ def test_either_party_disputes_a_shipment_and_only_the_platform_closes_it() -> N
     )
     assert d.contract.state is ContractState.BREACHED
     assert verify_chain(d.events)
+
+
+@pytest.mark.parametrize(("days_late", "action"), [(-1, "CANCELLED"), (1, "EXPIRED")])
+def test_cancelling_a_held_contract_after_its_window_is_recorded_as_expired(days_late: int, action: str) -> None:
+    d = make(Party.SELLER)
+    d.push(
+        d.contract.offer(
+            actor_tenant_id=d.seller, actor_user_id=d.user, head=d.head(), listing_id=uuid.uuid4()
+        )
+    )
+    end = datetime.now(UTC) - timedelta(days=days_late)
+    d.contract.active_terms = replace(
+        d.contract.active_terms, delivery_window_start=end - timedelta(days=1), delivery_window_end=end
+    )
+    event = d.push(d.contract.cancel(actor_tenant_id=d.seller, actor_user_id=d.user, head=d.head()))
+    assert (event.action, d.contract.state) == (action, ContractState.CANCELLED)
+    assert verify_chain(d.events)

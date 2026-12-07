@@ -245,9 +245,11 @@ class Contract(BaseEntity):
         self._party(actor_tenant_id)
         if self.state is ContractState.DISPUTED:  # a party cannot walk away from a dispute
             raise InvariantViolationException("A disputed contract is closed by the platform.")
+        # Both parties see the action: EXPIRED says the stock hold ended because the window passed.
+        lapsed = self.locked_listing_id is not None and self.is_expired()
         return self.transition_to(
             ContractState.CANCELLED,
-            action="CANCELLED",
+            action="EXPIRED" if lapsed else "CANCELLED",
             actor_tenant_id=actor_tenant_id,
             actor_user_id=actor_user_id,
             head=head,

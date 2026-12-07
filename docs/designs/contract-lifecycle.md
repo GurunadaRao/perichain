@@ -29,10 +29,15 @@ seller edits the listing if goods come back. Payments and penalties are not appl
 The admin sees the dispute reason. The other party sees that a dispute was raised,
 not the reason text (event payloads are not returned to parties).
 
+## Stock hold expiry
+
+Cancelling a contract that holds stock after its delivery window has closed is
+recorded as `EXPIRED` instead of `CANCELLED`, so the other party can see why the
+hold ended. Nothing is cancelled automatically.
+
 ## Not built, needs your decision
 
-1. **Reservation expiry.** How long may an accepted contract hold stock? Needs a
-   scheduled worker, which the backend does not have.
+1. **Automatic release** of lapsed holds. No scheduled worker exists.
 2. **Amendments.** May terms change after acceptance? A quantity change has to
    re-reserve stock.
 
