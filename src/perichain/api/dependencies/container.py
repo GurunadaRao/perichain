@@ -37,6 +37,10 @@ from perichain.application.identity.onboarding import (
     SubmitDesignationUseCase,
 )
 from perichain.application.identity.otp import SendOTPUseCase, VerifyOTPUseCase
+from perichain.application.identity.password_reset import (
+    RequestPasswordResetUseCase,
+    ResetPasswordUseCase,
+)
 from perichain.application.identity.register_user import RegisterUserUseCase
 from perichain.application.identity.registration_review import (
     ApproveRegistrationUseCase,
@@ -75,6 +79,8 @@ class IdentityUseCases:
     refresh: RefreshAccessTokenUseCase
     logout: LogoutUseCase
     logout_all: LogoutAllUseCase
+    request_password_reset: RequestPasswordResetUseCase
+    reset_password: ResetPasswordUseCase
     get_profile: GetUserProfileUseCase
     list_users: ListTenantUsersUseCase
     list_tenants: ListTenantsUseCase
@@ -185,6 +191,18 @@ def get_identity_use_cases(
         ),
         logout=LogoutUseCase(tokens=services.token_service, audit=audit),
         logout_all=LogoutAllUseCase(tokens=services.token_service, audit=audit),
+        request_password_reset=RequestPasswordResetUseCase(
+            users=users, otp_service=services.otp_service, cache=services.cache, policy=policy
+        ),
+        reset_password=ResetPasswordUseCase(
+            users=users,
+            otp_service=services.otp_service,
+            cache=services.cache,
+            hasher=services.password_hasher,
+            tokens=services.token_service,
+            audit=audit,
+            policy=policy,
+        ),
         get_profile=GetUserProfileUseCase(users=users),
         list_users=ListTenantUsersUseCase(users=users),
         list_tenants=ListTenantsUseCase(tenants=tenants),

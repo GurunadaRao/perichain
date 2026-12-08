@@ -50,6 +50,12 @@ def _count(raw: str | None) -> int:
         return _UNREADABLE_COUNTER
 
 
+def login_lock_keys(email: EmailAddress, client_ip: str) -> tuple[str, str]:
+    """(per client and email, per email) failure counters."""
+    email_hash = hashlib.sha256(str(email).lower().encode("utf-8")).hexdigest()[:32]
+    return f"auth:login:pair:{email_hash}:{client_ip}", f"auth:login:email:{email_hash}"
+
+
 class AuthenticateUserUseCase:
     """Verifies credentials and issues a short-lived access / rotating refresh pair.
 
@@ -92,9 +98,7 @@ class AuthenticateUserUseCase:
         self, *, email: str, password: str, client_ip: str = "unknown"
     ) -> AuthenticationResult:
         email_vo = EmailAddress(email)
-        email_hash = hashlib.sha256(str(email_vo).lower().encode("utf-8")).hexdigest()[:32]
-        pair_key = f"auth:login:pair:{email_hash}:{client_ip}"
-        email_key = f"auth:login:email:{email_hash}"
+        pair_key, email_key = login_lock_keys(email_vo, client_ip)
         window = self._policy.login_lock_minutes * 60
 
         await self._refuse_if_locked(pair_key, email_key)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request, status
 from fastapi.responses import Response
 
 from perichain.api.dependencies.auth import (
@@ -18,6 +18,8 @@ from perichain.api.dependencies.container import (
 )
 from perichain.api.middlewares.security import resolve_client_ip
 from perichain.api.v1.auth.schemas import (
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LoginRequest,
     LogoutRequest,
     OTPRequest,
@@ -26,6 +28,7 @@ from perichain.api.v1.auth.schemas import (
     RefreshRequest,
     RegisteredUserResponse,
     RegisterRequest,
+    ResetPasswordRequest,
     TenantListResponse,
     TenantSummaryResponse,
     TokenResponse,
@@ -37,7 +40,9 @@ from perichain.application.identity.dto import (
     RegisterUserCommand,
     UserProfile,
 )
-from perichain.application.ports.identity import AccessTokenClaims
+from perichain.application.ports.identity import AccessTokenClaims, IOTPVerificationService
+from perichain.domain.common.exceptions import OTPDeliveryFailedException
+from perichain.domain.identity.otp import OTPChannel
 from perichain.domain.identity.permissions import Permission
 
 router = APIRouter(prefix="/auth", tags=["Identity & Access"])
@@ -86,6 +91,45 @@ async def login(
         client_ip=resolve_client_ip(request, services.settings.trusted_proxy_networks),
     )
     return _token_response(result)
+
+
+async def _send_reset_code(
+    otp: IOTPVerificationService, challenge_id: uuid.UUID, destination: str
+) -> None:
+    try:
+        await otp.deliver(challenge_id=challenge_id, destination=destination, channel=OTPChannel.EMAIL)
+    except OTPDeliveryFailedException:
+        pass  # already logged by the adapter; the caller can ask again
+
+
+@router.post("/password/forgot", response_model=ForgotPasswordResponse, status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    background: BackgroundTasks,
+    use_cases: IdentityUseCases = Depends(get_identity_use_cases),
+    services: AppServices = Depends(get_services),
+) -> ForgotPasswordResponse:
+    pending = await use_cases.request_password_reset.execute(email=payload.email)
+    if pending is None:
+        return ForgotPasswordResponse()
+    background.add_task(_send_reset_code, services.otp_service, pending.challenge_id, pending.destination)
+    return ForgotPasswordResponse(dev_code=pending.dev_code if services.settings.allows_dev_otp else None)
+
+
+@router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+async def reset_password(
+    request: Request,
+    payload: ResetPasswordRequest,
+    use_cases: IdentityUseCases = Depends(get_identity_use_cases),
+    services: AppServices = Depends(get_services),
+) -> Response:
+    await use_cases.reset_password.execute(
+        email=payload.email,
+        code=payload.code,
+        new_password=payload.new_password.get_secret_value(),
+        client_ip=resolve_client_ip(request, services.settings.trusted_proxy_networks),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/refresh", response_model=TokenResponse)

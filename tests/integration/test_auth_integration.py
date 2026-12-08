@@ -145,6 +145,24 @@ async def test_concurrent_refresh_consumes_token_once(db_env) -> None:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_password_reset_writes_through_rls(db_env) -> None:
+    """The public route has no tenant, yet must update the user and append to its audit chain."""
+    email = "reset@example.com"
+    await _register(db_env.client, email=email, tenant="Reset Farm")
+    sent = await db_env.client.post(f"{PREFIX}/password/forgot", json={"email": email})
+    reset = await db_env.client.post(
+        f"{PREFIX}/password/reset",
+        json={"email": email, "code": sent.json()["dev_code"], "new_password": "a-brand-new-passphrase"},
+    )
+    assert reset.status_code == 204, reset.text
+    login = await db_env.client.post(
+        f"{PREFIX}/login", json={"email": email, "password": "a-brand-new-passphrase"}
+    )
+    assert login.status_code == 200, login.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_redis_counter_increment_is_atomic(db_env) -> None:
     cache = RedisCache(db_env.settings.REDIS_URL)
     try:

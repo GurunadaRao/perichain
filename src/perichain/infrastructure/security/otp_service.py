@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from perichain.application.ports.identity import IOTPVerificationService, OTPDelivery
+from perichain.domain.common.exceptions import OTPDeliveryFailedException
 from perichain.domain.identity.otp import OTPChannel
+from perichain.infrastructure.observability.logging import get_logger
+
+_logger = get_logger("perichain.otp")
+# httpx logs request URLs at INFO, and MSG91 takes the phone number and code in the URL.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 class HmacOTPVerificationService(IOTPVerificationService):
@@ -63,11 +70,10 @@ class HmacOTPVerificationService(IOTPVerificationService):
     ) -> None:
         # Plaintext never crosses the application boundary; resolve it here from
         # the adapter's own ephemeral registry and discard it after delivery.
-        code = self._codes.get(challenge_id)
+        code = self._codes.pop(challenge_id, None)
         if not code:
             return
         await self._deliver(destination=destination, channel=channel, code=code)
-        self._codes.pop(challenge_id, None)
 
     async def _deliver(self, *, destination: str, channel: OTPChannel, code: str) -> None:
         raise NotImplementedError
@@ -84,31 +90,77 @@ class MockOTPVerificationService(HmacOTPVerificationService):
 
 
 @dataclass(frozen=True, slots=True)
-class TwilioConfig:
-    account_sid: str
-    auth_token: str
-    from_number: str
+class DeliveryConfig:
+    msg91_auth_key: str = field(repr=False)
+    msg91_template_id: str
+    email_script_url: str
+    email_script_secret: str = field(repr=False)
 
 
-class TwilioOTPVerificationService(HmacOTPVerificationService):
-    """Production SMS adapter using Twilio's REST API over HTTPS."""
+MSG91_OTP_URL = "https://control.msg91.com/api/v5/otp"
 
-    def __init__(self, *, secret: str, code_length: int, config: TwilioConfig) -> None:
+
+class Msg91AppsScriptOTPService(HmacOTPVerificationService):
+    """Production delivery: SMS through MSG91, email through a Google Apps Script web app.
+
+    The code is generated and verified here; both providers only carry it. Both answer
+    HTTP 200 on failure, so the response body decides whether delivery happened.
+    """
+
+    def __init__(
+        self,
+        *,
+        secret: str,
+        code_length: int,
+        ttl_seconds: int,
+        config: DeliveryConfig,
+        transport: httpx.AsyncBaseTransport | None = None,  # tests only
+    ) -> None:
         super().__init__(secret=secret, code_length=code_length)
         self._config = config
+        self._ttl_minutes = max(1, ttl_seconds // 60)
+        self._transport = transport
 
     async def _deliver(self, *, destination: str, channel: OTPChannel, code: str) -> None:
-        if channel is not OTPChannel.PHONE:
-            return
-        url = f"https://api.twilio.com/2010-04-01/Accounts/{self._config.account_sid}/Messages.json"
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.post(
-                url,
-                auth=(self._config.account_sid, self._config.auth_token),
-                data={
-                    "To": destination,
-                    "From": self._config.from_number,
-                    "Body": f"Your PeriChain verification code is {code}.",
-                },
-            )
+        try:
+            # follow_redirects: Apps Script serves its reply from a one-time redirect URL.
+            async with httpx.AsyncClient(
+                timeout=10.0, follow_redirects=True, transport=self._transport
+            ) as client:
+                if channel is OTPChannel.PHONE:
+                    response = await client.post(
+                        MSG91_OTP_URL,
+                        headers={"authkey": self._config.msg91_auth_key},
+                        params={
+                            "template_id": self._config.msg91_template_id,
+                            "mobile": destination.lstrip("+"),
+                            "otp": code,
+                            "otp_expiry": self._ttl_minutes,
+                        },
+                    )
+                else:
+                    response = await client.post(
+                        self._config.email_script_url,
+                        json={
+                            "secret": self._config.email_script_secret,
+                            "to": destination,
+                            "subject": "Your PeriChain verification code",
+                            "text": (
+                                f"Your PeriChain verification code is {code}. "
+                                f"It expires in {self._ttl_minutes} minutes. "
+                                "If you did not ask for it, ignore this email."
+                            ),
+                        },
+                    )
             response.raise_for_status()
+            body = response.json()
+            key, want = ("type", "success") if channel is OTPChannel.PHONE else ("ok", True)
+            sent = body.get(key) == want
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            # Type only: the exception text holds the URL, which carries the code.
+            _logger.warning("otp_delivery_failed", channel=channel.value, error_type=type(exc).__name__)
+            raise OTPDeliveryFailedException() from None
+        if not sent:
+            reason = str(body.get("message") or body.get("error"))[:120]
+            _logger.warning("otp_delivery_failed", channel=channel.value, reason=reason)
+            raise OTPDeliveryFailedException()

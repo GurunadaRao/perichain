@@ -31,6 +31,22 @@ class LoginRequest(BaseModel):
     password: SecretStr = Field(min_length=1, max_length=128)
 
 
+class ForgotPasswordRequest(BaseModel):
+    model_config = STRICT
+
+    email: str = Field(max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str = "If that account exists, a reset code has been emailed."
+    dev_code: str | None = None  # local/test only
+
+
+class ResetPasswordRequest(ForgotPasswordRequest):
+    code: str = Field(min_length=4, max_length=8, pattern=r"^[0-9]+$")
+    new_password: SecretStr = Field(min_length=12, max_length=128)
+
+
 class RefreshRequest(BaseModel):
     model_config = STRICT
 

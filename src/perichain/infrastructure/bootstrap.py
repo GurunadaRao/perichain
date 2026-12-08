@@ -72,9 +72,9 @@ from perichain.infrastructure.persistence.sqlalchemy_repositories import (
     SQLAlchemyUserRepository,
 )
 from perichain.infrastructure.security.otp_service import (
+    DeliveryConfig,
     MockOTPVerificationService,
-    TwilioConfig,
-    TwilioOTPVerificationService,
+    Msg91AppsScriptOTPService,
 )
 from perichain.infrastructure.security.password_hasher import Argon2idPasswordHasher
 from perichain.infrastructure.security.token_service import JwtTokenService, TokenServiceConfig
@@ -149,7 +149,7 @@ def _build_token_service(secret: str, settings: Settings, cache: ICacheService) 
 
 
 def build_default_services(settings: Settings | None = None) -> AppServices:
-    """Production/development wiring backed by PostgreSQL, Redis and Twilio."""
+    """Production/development wiring backed by PostgreSQL, Redis, MSG91 and Apps Script email."""
     cfg = settings or global_settings
     # No hardcoded credential: dev gets an ephemeral secret, prod must supply one.
     secret = cfg.SECRET_KEY or secrets.token_urlsafe(48)
@@ -158,13 +158,15 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
     otp_service: IOTPVerificationService
     otp_key = cfg.OTP_HMAC_KEY or secret  # dedicated key is mandatory when hardened
     if cfg.is_hardened:  # staging is validated and wired like production
-        otp_service = TwilioOTPVerificationService(
+        otp_service = Msg91AppsScriptOTPService(
             secret=otp_key,
             code_length=cfg.OTP_CODE_LENGTH,
-            config=TwilioConfig(
-                account_sid=cfg.TWILIO_ACCOUNT_SID,
-                auth_token=cfg.TWILIO_AUTH_TOKEN,
-                from_number=cfg.TWILIO_FROM_NUMBER,
+            ttl_seconds=cfg.OTP_TTL_SECONDS,
+            config=DeliveryConfig(
+                msg91_auth_key=cfg.MSG91_AUTH_KEY,
+                msg91_template_id=cfg.MSG91_OTP_TEMPLATE_ID,
+                email_script_url=cfg.EMAIL_SCRIPT_URL,
+                email_script_secret=cfg.EMAIL_SCRIPT_SECRET,
             ),
         )
     else:

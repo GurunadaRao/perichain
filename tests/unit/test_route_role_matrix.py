@@ -38,6 +38,8 @@ ROUTE_ACCESS: dict[tuple[str, str], str] = {
     ("POST", f"{V1}/auth/register"): PUBLIC,
     ("POST", f"{V1}/auth/login"): PUBLIC,
     ("POST", f"{V1}/auth/refresh"): PUBLIC,
+    ("POST", f"{V1}/auth/password/forgot"): PUBLIC,
+    ("POST", f"{V1}/auth/password/reset"): PUBLIC,
     ("POST", f"{V1}/auth/logout"): AUTHENTICATED,
     ("POST", f"{V1}/auth/logout-all"): AUTHENTICATED,
     ("POST", f"{V1}/auth/otp/send"): AUTHENTICATED,

@@ -22,6 +22,7 @@ from perichain.domain.common.exceptions import (
     InvariantViolationException,
     OTPChallengeExpiredException,
     OTPChallengeLockedException,
+    OTPDeliveryFailedException,
 )
 from perichain.domain.identity.models import User
 from perichain.domain.identity.otp import OTPChallenge, OTPChannel
@@ -98,11 +99,17 @@ class SendOTPUseCase:
             max_attempts=self._policy.otp_max_attempts,
         )
         await self._challenges.save(challenge)
-        await self._otp.deliver(
-            challenge_id=challenge_id,
-            destination=destination,
-            channel=channel,
-        )
+        try:
+            await self._otp.deliver(
+                challenge_id=challenge_id,
+                destination=destination,
+                channel=channel,
+            )
+        except OTPDeliveryFailedException:
+            # Nothing arrived: allow an immediate retry (the hourly cap still counts it).
+            await self._cache.delete(cooldown_key)
+            await self._challenges.delete(challenge_id)
+            raise
 
         await record_audit_event(
             self._audit,

@@ -44,6 +44,7 @@ from perichain.domain.common.exceptions import (
     OnboardingStepInvalidException,
     OTPChallengeExpiredException,
     OTPChallengeLockedException,
+    OTPDeliveryFailedException,
     PermissionDeniedException,
     RegistrationRejectedException,
     UnverifiedAccountException,
@@ -72,6 +73,7 @@ ERROR_STATUS: dict[type[DomainException], int] = {
     OTPChallengeLockedException: status.HTTP_429_TOO_MANY_REQUESTS,
     LoginLockedException: status.HTTP_429_TOO_MANY_REQUESTS,
     AuthBackendUnavailableException: status.HTTP_503_SERVICE_UNAVAILABLE,
+    OTPDeliveryFailedException: status.HTTP_503_SERVICE_UNAVAILABLE,
     InvariantViolationException: status.HTTP_400_BAD_REQUEST,
     RegistrationRejectedException: status.HTTP_400_BAD_REQUEST,
     InvalidOTPException: status.HTTP_400_BAD_REQUEST,
@@ -145,6 +147,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         f"{prefix}/auth/register",
         f"{prefix}/auth/login",
         f"{prefix}/auth/refresh",
+        f"{prefix}/auth/password/forgot",
+        f"{prefix}/auth/password/reset",
     ):
         public_paths.add(path)
         public_paths.add(f"{path}/")

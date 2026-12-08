@@ -89,10 +89,6 @@ class JwtTokenService(ITokenService):
         except (KeyError, ValueError, TypeError):
             return None
 
-    @property
-    def _revocation_ttl(self) -> int:
-        return self._config.access_token_expire_minutes * 60 + 60
-
     @staticmethod
     def _revoked_before_key(tenant_id: uuid.UUID, user_id: uuid.UUID) -> str:
         return f"auth:user-revoked-before:{tenant_id}:{user_id}"
@@ -189,14 +185,19 @@ class JwtTokenService(ITokenService):
     async def _ensure_not_revoked(self, claims: AccessTokenClaims, issued_ms: int) -> None:
         if await self.is_access_token_revoked(claims.token_id):
             raise TokenRevokedException()
-        marker = await self._cache.get(self._revoked_before_key(claims.tenant_id, claims.subject))
-        if marker is not None:
-            try:
-                revoked_ms = int(marker)
-            except ValueError:
-                revoked_ms = 2**62  # unreadable marker: treat as "revoked", never as "valid"
-            if issued_ms <= revoked_ms:
-                raise TokenRevokedException()
+        if await self._issued_before_revocation(claims.tenant_id, claims.subject, issued_ms):
+            raise TokenRevokedException()
+
+    async def _issued_before_revocation(
+        self, tenant_id: uuid.UUID, user_id: uuid.UUID, issued_ms: int
+    ) -> bool:
+        marker = await self._cache.get(self._revoked_before_key(tenant_id, user_id))
+        if marker is None:
+            return False
+        try:
+            return issued_ms <= int(marker)
+        except ValueError:
+            return True  # unreadable marker: treat as "revoked", never as "valid"
 
     async def revoke_access_token(self, token_id: str, expires_at: datetime) -> None:
         remaining = int((expires_at - datetime.now(UTC)).total_seconds())
@@ -214,9 +215,6 @@ class JwtTokenService(ITokenService):
     @staticmethod
     def _digest(raw_token: str) -> str:
         return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-    def _family_key(self, tenant_id: uuid.UUID, user_id: uuid.UUID) -> str:
-        return f"auth:refresh-family:{tenant_id}:{user_id}"
 
     @property
     def _refresh_ttl(self) -> int:
@@ -246,15 +244,14 @@ class JwtTokenService(ITokenService):
         digest = self._digest(raw)
         await self._write_json(
             self._refresh_key(digest),
-            {"tenant_id": str(user.tenant_id), "user_id": str(user.id), "jti": uuid.uuid4().hex},
+            {
+                "tenant_id": str(user.tenant_id),
+                "user_id": str(user.id),
+                "jti": uuid.uuid4().hex,
+                "issued_ms": int(datetime.now(UTC).timestamp() * 1000),
+            },
             self._refresh_ttl,
         )
-        family_key = self._family_key(user.tenant_id, user.id)
-        family = await self._read_json(family_key) or {"digests": []}
-        digests: list[str] = family.get("digests", [])
-        digests.append(digest)
-        family["digests"] = digests
-        await self._write_json(family_key, family, self._refresh_ttl)
         return raw
 
     async def rotate_refresh_token(self, raw_token: str) -> RefreshContext:
@@ -282,40 +279,26 @@ class JwtTokenService(ITokenService):
             {"tenant_id": str(tenant_id), "user_id": str(user_id)},
             self._refresh_ttl,
         )
-        family_key = self._family_key(tenant_id, user_id)
-        family = await self._read_json(family_key) or {"digests": []}
-        family["digests"] = [d for d in family.get("digests", []) if d != digest]
-        await self._write_json(family_key, family, self._refresh_ttl)
+        issued = payload.get("issued_ms")
+        issued_ms = issued if isinstance(issued, int) else 0
+        if await self._issued_before_revocation(tenant_id, user_id, issued_ms):
+            raise TokenRevokedException()
         return RefreshContext(subject=user_id, tenant_id=tenant_id, token_id=str(payload.get("jti", "")))
 
     async def revoke_refresh_token(self, raw_token: str) -> None:
         await self._guarded(self._revoke_refresh_token(raw_token))
 
     async def _revoke_refresh_token(self, raw_token: str) -> None:
-        digest = self._digest(raw_token)
-        ids = self._ids(await self._read_json(self._refresh_key(digest)))
-        if ids is None:
-            return
-        tenant_id, user_id = ids
-        await self._cache.delete(self._refresh_key(digest))
-        family_key = self._family_key(tenant_id, user_id)
-        family = await self._read_json(family_key) or {"digests": []}
-        family["digests"] = [d for d in family.get("digests", []) if d != digest]
-        await self._write_json(family_key, family, self._refresh_ttl)
+        await self._cache.delete(self._refresh_key(self._digest(raw_token)))
 
     async def revoke_all_for_user(self, tenant_id: uuid.UUID, user_id: uuid.UUID) -> None:
         """Kills every refresh token AND every access token already issued to the user."""
         await self._guarded(self._revoke_all_for_user(tenant_id, user_id))
 
     async def _revoke_all_for_user(self, tenant_id: uuid.UUID, user_id: uuid.UUID) -> None:
-        # Marker first: even if the refresh cleanup below fails midway, access tokens
-        # issued before this instant are already dead.
+        # One marker, kept as long as the longest-lived token. There is no list of issued
+        # tokens to maintain, so concurrent logins cannot slip one past it.
         now_ms = int(datetime.now(UTC).timestamp() * 1000)
         await self._cache.set(
-            self._revoked_before_key(tenant_id, user_id), str(now_ms), self._revocation_ttl
+            self._revoked_before_key(tenant_id, user_id), str(now_ms), self._refresh_ttl
         )
-        family_key = self._family_key(tenant_id, user_id)
-        family = await self._read_json(family_key) or {"digests": []}
-        for digest in family.get("digests", []):
-            await self._cache.delete(self._refresh_key(digest))
-        await self._cache.delete(family_key)

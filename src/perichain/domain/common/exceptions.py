@@ -131,6 +131,16 @@ class AuthBackendUnavailableException(DomainException):
         )
 
 
+class OTPDeliveryFailedException(DomainException):
+    """The SMS or email provider did not take the message (HTTP 503)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="We could not send the code. Try again shortly.",
+            code="OTP_DELIVERY_FAILED",
+        )
+
+
 class UnverifiedAccountException(DomainException):
     def __init__(self) -> None:
         super().__init__(

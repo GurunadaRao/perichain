@@ -20,7 +20,7 @@ from perichain.infrastructure.bootstrap import build_default_services, build_in_
 from perichain.infrastructure.config import Settings
 from perichain.infrastructure.security.otp_service import (
     MockOTPVerificationService,
-    TwilioOTPVerificationService,
+    Msg91AppsScriptOTPService,
 )
 
 LOGIN = "/api/v1/auth/login"
@@ -31,9 +31,10 @@ GOOD_HARDENED: dict[str, Any] = {
     "ALLOWED_HOSTS": "test,api.example.com",
     "MINIO_ACCESS_KEY": "access",
     "MINIO_SECRET_KEY": "secret",
-    "TWILIO_ACCOUNT_SID": "sid",
-    "TWILIO_AUTH_TOKEN": "token",
-    "TWILIO_FROM_NUMBER": "+10000000000",
+    "MSG91_AUTH_KEY": "authkey",
+    "MSG91_OTP_TEMPLATE_ID": "template",
+    "EMAIL_SCRIPT_URL": "https://script.google.com/macros/s/x/exec",
+    "EMAIL_SCRIPT_SECRET": "e" * 32,
     "DATABASE_URL": "postgresql+asyncpg://app:x@db/perichain",
     "DATABASE_ADMIN_URL": "postgresql+asyncpg://admin:x@db/perichain",
 }
@@ -90,7 +91,9 @@ def test_only_hs256_is_allowed() -> None:
         ("CORS_ALLOWED_ORIGINS", "*", "CORS_ALLOWED_ORIGINS"),
         ("MINIO_ACCESS_KEY", "", "MINIO_ACCESS_KEY"),
         ("MINIO_SECRET_KEY", "", "MINIO_SECRET_KEY"),
-        ("TWILIO_AUTH_TOKEN", "", "TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN"),
+        ("MSG91_AUTH_KEY", "", "MSG91_AUTH_KEY"),
+        ("EMAIL_SCRIPT_URL", "http://example.com/exec", "EMAIL_SCRIPT_URL"),
+        ("EMAIL_SCRIPT_SECRET", "short", "EMAIL_SCRIPT_SECRET"),
         ("DATABASE_URL", "postgresql+asyncpg://perichain_app:perichain_app_secret@h/db", "DATABASE_URL"),
         ("DATABASE_ADMIN_URL", "postgresql+asyncpg://perichain:perichain_secret@h/db", "DATABASE_ADMIN_URL"),
     ],
@@ -126,7 +129,7 @@ def test_dev_otp_only_in_local_or_test_with_debug(env: str, debug: bool, expecte
 
 def test_staging_wires_the_real_otp_provider_and_local_wires_the_mock() -> None:
     assert isinstance(
-        build_default_services(hardened("staging")).otp_service, TwilioOTPVerificationService
+        build_default_services(hardened("staging")).otp_service, Msg91AppsScriptOTPService
     )
     assert isinstance(
         build_default_services(make_settings("local")).otp_service, MockOTPVerificationService

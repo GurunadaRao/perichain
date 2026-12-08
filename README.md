@@ -86,8 +86,25 @@ python -m pytest
 
 `APP_ENV=staging` or `production` refuses to start without real values. Set at least
 `SECRET_KEY`, `OTP_HMAC_KEY` (different from `SECRET_KEY`, both 32 characters or more),
-`ALLOWED_HOSTS`, `METRICS_TOKEN` and the three `TWILIO_*` values. The comments in
-`.env.example` explain them. The Docker Compose setup above is for development only.
+`ALLOWED_HOSTS`, `METRICS_TOKEN`, `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`,
+`EMAIL_SCRIPT_URL` and `EMAIL_SCRIPT_SECRET`. The comments in `.env.example` explain them.
+The Docker Compose setup above is for development only.
+
+SMS codes go through MSG91. Create an OTP template containing `##OTP##` (in India it also
+needs DLT approval).
+
+Email codes go through Google Apps Script:
+
+1. Create a project at script.google.com and paste in `scripts/apps_script_email.gs`.
+2. In Project Settings, add the script property `EMAIL_SCRIPT_SECRET` (32+ random characters).
+3. Deploy as a web app: execute as **Me**, access **Anyone**. Authorise it when asked.
+4. Put the `/exec` URL and the same secret in the server environment.
+
+Apps Script limits email recipients per day (100 on a gmail.com account, 1500 on Workspace),
+so use a Workspace account in production.
+
+Sessions, lockouts and codes live in Redis. In production give it a password, persistence and
+`maxmemory-policy noeviction`: evicting a revocation entry would bring a session back.
 
 ## More
 

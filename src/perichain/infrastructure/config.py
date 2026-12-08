@@ -101,9 +101,10 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6382/0"
 
     # OTP delivery (production)
-    TWILIO_ACCOUNT_SID: str = ""
-    TWILIO_AUTH_TOKEN: str = Field(default="", repr=False)
-    TWILIO_FROM_NUMBER: str = ""
+    MSG91_AUTH_KEY: str = Field(default="", repr=False)
+    MSG91_OTP_TEMPLATE_ID: str = ""  # DLT-approved template containing ##OTP##
+    EMAIL_SCRIPT_URL: str = ""  # Apps Script web app /exec URL (scripts/apps_script_email.gs)
+    EMAIL_SCRIPT_SECRET: str = Field(default="", repr=False)
 
     # Object storage
     MINIO_ENDPOINT: str = "localhost:9000"
@@ -153,7 +154,14 @@ class Settings(BaseSettings):
             raise ValueError("Access tokens must expire within 15 minutes or less.")
         return value
 
-    @field_validator("OTP_MAX_ATTEMPTS", "LOGIN_MAX_ATTEMPTS", "OTP_CODE_LENGTH")
+    @field_validator("OTP_CODE_LENGTH")
+    @classmethod
+    def _deliverable_code_length(cls, value: int) -> int:
+        if not 4 <= value <= 8:  # MSG91 minimum is 4, the verify endpoint accepts up to 8
+            raise ValueError("OTP_CODE_LENGTH must be between 4 and 8.")
+        return value
+
+    @field_validator("OTP_MAX_ATTEMPTS", "LOGIN_MAX_ATTEMPTS")
     @classmethod
     def _positive_policy_values(cls, value: int) -> int:
         if value < 1:
@@ -203,8 +211,12 @@ class Settings(BaseSettings):
             missing.append("MINIO_ACCESS_KEY")
         if not self.MINIO_SECRET_KEY:
             missing.append("MINIO_SECRET_KEY")
-        if not all((self.TWILIO_ACCOUNT_SID, self.TWILIO_AUTH_TOKEN, self.TWILIO_FROM_NUMBER)):
-            missing.append("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_FROM_NUMBER")
+        if not (self.MSG91_AUTH_KEY and self.MSG91_OTP_TEMPLATE_ID):
+            missing.append("MSG91_AUTH_KEY/MSG91_OTP_TEMPLATE_ID")
+        if not self.EMAIL_SCRIPT_URL.startswith("https://script.google.com/"):
+            missing.append("EMAIL_SCRIPT_URL (https://script.google.com/.../exec)")
+        if len(self.EMAIL_SCRIPT_SECRET) < 32:
+            missing.append("EMAIL_SCRIPT_SECRET (>=32 chars)")
         if "perichain_app_secret" in self.DATABASE_URL:
             missing.append("DATABASE_URL (non-default runtime credential)")
         if "perichain_secret" in self.DATABASE_ADMIN_URL:
