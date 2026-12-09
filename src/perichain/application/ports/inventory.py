@@ -29,8 +29,10 @@ class IInventoryLockPort(Protocol):
         buyer_tenant_id: uuid.UUID,
         seller_tenant_id: uuid.UUID,
         quantity_kg: float,
+        product_category: str | None,
     ) -> Reservation:
-        """Create the reservation once; ``INSUFFICIENT_STOCK`` (409) if the listing is short."""
+        """Create the reservation once; ``INSUFFICIENT_STOCK`` (409) if the listing is short,
+        invariant violation if it lists a different product."""
         ...
 
     async def consume(self, *, contract_id: uuid.UUID) -> None:

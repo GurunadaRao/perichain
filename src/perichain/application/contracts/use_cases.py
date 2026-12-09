@@ -166,6 +166,7 @@ class _ActionUseCase:
 
     async def _release(self, contract: Contract, party: Party) -> None:
         if contract.locked_listing_id is None:
+            product_category=contract.active_terms.product_category,
             return
         await self._inventory.release(contract_id=contract.id)
         if party is Party.SELLER:  # only the seller's session can refresh its search rows

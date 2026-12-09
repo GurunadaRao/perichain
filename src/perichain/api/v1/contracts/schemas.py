@@ -29,6 +29,9 @@ class TermsRequest(BaseModel):
     delivery_window_end: datetime
     penalty_per_hour_delay: float = Field(ge=0, le=1_000_000, allow_inf_nan=False)
     penalty_per_excursion_hour: float = Field(ge=0, le=1_000_000, allow_inf_nan=False)
+    product_category: str = Field(
+        min_length=1, max_length=32, description="A listing category, e.g. STRAWBERRY or GRAIN"
+    )
 
 
 class CreateContractRequest(BaseModel):
@@ -50,6 +53,8 @@ class ActionRequest(BaseModel):
 
 class TermsResponse(TermsRequest):
     model_config = FROM_DTO
+
+    product_category: str | None = None  # type: ignore[assignment]  # older contracts have none
 
 
 class ContractResponse(BaseModel):

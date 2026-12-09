@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from perichain.domain.catalog.matching import PRODUCT_CATEGORIES
 from perichain.domain.common.entity import BaseEntity
 from perichain.domain.common.exceptions import InvariantViolationException
 from perichain.domain.common.value_objects import GeoCoordinates, Money, TemperatureRange
@@ -30,8 +31,16 @@ class ContractTerms:
     delivery_window_end: datetime
     penalty_per_hour_delay: Money
     penalty_per_excursion_hour: Money
+    #: The listing category this deal draws stock from. None only on contracts drafted
+    #: before the field existed.
+    product_category: str | None = None
 
     def __post_init__(self) -> None:
+        if self.product_category is not None and self.product_category not in PRODUCT_CATEGORIES:
+            raise InvariantViolationException(
+                f"Product category must be one of: {', '.join(PRODUCT_CATEGORIES)}.",
+                details=[{"field": "product_category", "issue": "Unknown category."}],
+            )
         if not self.commodity_name.strip():
             raise InvariantViolationException(
                 "Commodity name is required.",

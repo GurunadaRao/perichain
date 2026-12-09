@@ -98,7 +98,8 @@ async def test_radius_and_category_filters_are_applied() -> None:
         _candidate("Distant", latitude=28.6, longitude=77.2),
         _candidate("Wrong Category", latitude=16.55, longitude=81.75, category="GRAIN"),
         _candidate("No Stock", latitude=16.55, longitude=81.75, available_kg=0),
-        _candidate("Eligible", latitude=16.55, longitude=81.75),
+        _candidate("Too Little", latitude=16.55, longitude=81.75, available_kg=99.0),
+        _candidate("Eligible", latitude=16.55, longitude=81.75, available_kg=100.0),
     ).execute(tenant_id=BUYER_TENANT, command=_command(max_distance_km=50.0))
 
     assert [item.legal_name for item in result.items] == ["Eligible"]

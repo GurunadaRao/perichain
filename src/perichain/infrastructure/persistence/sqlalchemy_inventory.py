@@ -46,11 +46,20 @@ class SQLAlchemyInventoryLock(IInventoryLockPort):
         buyer_tenant_id: uuid.UUID,
         seller_tenant_id: uuid.UUID,
         quantity_kg: float,
+        product_category: str | None,
     ) -> Reservation:
         # RLS lets a tenant see only its own listings: someone else's id is simply not found.
-        owned = await self._session.execute(select(ListingModel.id).where(ListingModel.id == listing_id))
-        if owned.scalar_one_or_none() is None:
+        owned = await self._session.execute(
+            select(ListingModel.product_category).where(ListingModel.id == listing_id)
+        )
+        listed = owned.scalar_one_or_none()
+        if listed is None:
             raise EntityNotFoundException("Listing", listing_id)
+        if product_category is not None and listed != product_category:
+            raise InvariantViolationException(
+                f"This contract is for {product_category}, but the listing holds {listed}.",
+                details=[{"field": "listing_id", "issue": "Wrong product category."}],
+            )
         await reconcile_reserved(self._session)
         inserted = await self._session.execute(
             pg_insert(ReservationModel)

@@ -34,12 +34,14 @@ def terms_to_json(terms: ContractTerms) -> dict[str, Any]:
         "window_end": terms.delivery_window_end.isoformat(),
         "penalty_per_hour_delay": str(terms.penalty_per_hour_delay.amount),
         "penalty_per_excursion_hour": str(terms.penalty_per_excursion_hour.amount),
+        "product_category": terms.product_category,
     }
 
 
 def terms_from_json(data: dict[str, Any]) -> ContractTerms:
     currency = data["currency"]
     return ContractTerms(
+        product_category=data.get("product_category"),
         commodity_name=data["commodity_name"],
         quantity_kg=Decimal(data["quantity_kg"]),
         quality_grade=data["quality_grade"],

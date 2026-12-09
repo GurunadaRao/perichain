@@ -103,7 +103,10 @@ class MatchDemandUseCase:
                 continue
             if candidate.product_category.strip().upper() != category:
                 continue
-            if candidate.available_kg <= 0 or len(candidate.capability_vector) != len(command.interest_vector):
+            # A hold takes the full quantity from one listing, so a short seller cannot fill it.
+            if candidate.available_kg < command.quantity_kg or len(candidate.capability_vector) != len(
+                command.interest_vector
+            ):
                 continue
 
             breakdown = score_match(

@@ -36,6 +36,7 @@ def _terms(quantity: float = 100.0) -> dict[str, Any]:
     now = datetime.now(UTC)
     return {
         "commodity_name": "Strawberries",
+        "product_category": "STRAWBERRY",
         "quantity_kg": quantity,
         "quality_grade": "A",
         "price_per_kg": 90.0,
@@ -249,6 +250,15 @@ async def test_repeats_hold_stock_once_and_a_shortfall_changes_nothing(db_env) -
     assert [e["seq"] for e in events["items"]] == [1, 2, 3] and events["chain_valid"]
 
     # 50 kg are free; a second contract for 100 kg must fail and leave no trace.
+    # A strawberry contract cannot hold the seller's own dairy stock.
+    strawberries = seller.listing
+    await _stock(client, seller, "500", "DAIRY")
+    mixed = (await _create(client, seller, buyer, "SELLER"))["id"]
+    refused = await _act(client, seller, mixed, "offer", listing_id=str(seller.listing))
+    assert refused.status_code == 400, refused.text
+    assert (await _listing(client, seller))["reserved_kg"] == "0.000"
+    seller.listing = strawberries
+
     big = (await _create(client, buyer, seller, "BUYER", quantity=100))["id"]
     await _act(client, buyer, big, "offer")
     short = await _act(client, seller, big, "accept", listing_id=str(seller.listing))
