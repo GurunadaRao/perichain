@@ -20,7 +20,10 @@ class Permission(str, Enum):
     CONTRACTS_WRITE = "CONTRACTS_WRITE"
     MATCH_EXECUTE = "MATCH_EXECUTE"
     ONBOARDING_SUBMIT = "ONBOARDING_SUBMIT"
-    REGISTRY_MANAGE = "REGISTRY_MANAGE"  # own profile location and listings
+    REGISTRY_MANAGE = "REGISTRY_MANAGE"  # own business profile and location
+    LISTINGS_MANAGE = "LISTINGS_MANAGE"  # own stock
+    SHIPMENTS_READ = "SHIPMENTS_READ"
+    SHIPMENTS_WRITE = "SHIPMENTS_WRITE"
     REGISTRATION_REVIEW = "REGISTRATION_REVIEW"  # PLATFORM_ADMIN only (holds every permission)
     DISPUTE_RESOLVE = "DISPUTE_RESOLVE"  # PLATFORM_ADMIN only
 
@@ -40,8 +43,19 @@ _TENANT_MEMBER_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.CONTRACTS_WRITE,
         Permission.MATCH_EXECUTE,
         Permission.REGISTRY_MANAGE,
+        Permission.LISTINGS_MANAGE,
+        Permission.SHIPMENTS_READ,
+        Permission.SHIPMENTS_WRITE,
     }
 )
+
+#: A logistics provider moves goods; it does not trade them.
+_CARRIER_PERMISSIONS: frozenset[Permission] = _TENANT_MEMBER_PERMISSIONS - {
+    Permission.CONTRACTS_READ,
+    Permission.CONTRACTS_WRITE,
+    Permission.MATCH_EXECUTE,
+    Permission.LISTINGS_MANAGE,
+}
 
 ROLE_PERMISSIONS: Mapping[UserRole, frozenset[Permission]] = {
     UserRole.PLATFORM_ADMIN: frozenset(Permission),
@@ -58,7 +72,7 @@ ROLE_PERMISSIONS: Mapping[UserRole, frozenset[Permission]] = {
     UserRole.MANUFACTURER: _TENANT_MEMBER_PERMISSIONS,
     UserRole.DISTRIBUTOR: _TENANT_MEMBER_PERMISSIONS,
     UserRole.RETAILER: _TENANT_MEMBER_PERMISSIONS,
-    UserRole.LOGISTICS_PROVIDER: _TENANT_MEMBER_PERMISSIONS,
+    UserRole.LOGISTICS_PROVIDER: _CARRIER_PERMISSIONS,
     UserRole.SYSTEM_SERVICE: frozenset({Permission.PROFILE_READ, Permission.USERS_READ}),
 }
 

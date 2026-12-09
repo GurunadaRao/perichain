@@ -14,6 +14,7 @@ from perichain.api.v1.contracts.schemas import (
     CreateContractRequest,
     DisputeRequest,
 )
+from perichain.api.v1.shipments.settle import settle_lapsed_deliveries
 from perichain.application.contracts.dto import (
     ContractActionCommand,
     ContractTermsCommand,
@@ -27,6 +28,8 @@ router = APIRouter(prefix="/contracts", tags=["Contracts"])
 
 _READ = Depends(require_permissions(Permission.CONTRACTS_READ))
 _WRITE = Depends(require_permissions(Permission.CONTRACTS_WRITE))
+# Deliveries past the inspection window are accepted before anything reads or disputes.
+_SETTLE = [Depends(settle_lapsed_deliveries)]
 
 
 def _action(payload: ActionRequest | None) -> ContractActionCommand:
@@ -53,7 +56,7 @@ async def create_contract(
     return ContractResponse.model_validate(result)
 
 
-@router.get("", response_model=ContractPageResponse)
+@router.get("", response_model=ContractPageResponse, dependencies=_SETTLE)
 async def list_contracts(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -65,7 +68,7 @@ async def list_contracts(
     return ContractPageResponse.model_validate(page)
 
 
-@router.get("/{contract_id}", response_model=ContractResponse)
+@router.get("/{contract_id}", response_model=ContractResponse, dependencies=_SETTLE)
 async def get_contract(
     contract_id: uuid.UUID,
     claims: AccessTokenClaims = _READ,
@@ -156,33 +159,7 @@ async def cancel_contract(
     return ContractResponse.model_validate(result)
 
 
-@router.post("/{contract_id}/ship", response_model=ContractResponse)
-async def ship_contract(
-    contract_id: uuid.UUID,
-    claims: AccessTokenClaims = _WRITE,
-    use_cases: ContractUseCases = Depends(get_contract_use_cases),
-) -> ContractResponse:
-    """The seller hands the goods over; the reserved stock leaves the listing."""
-    result = await use_cases.ship.execute(
-        tenant_id=claims.tenant_id, actor_user_id=claims.subject, contract_id=contract_id
-    )
-    return ContractResponse.model_validate(result)
-
-
-@router.post("/{contract_id}/receive", response_model=ContractResponse)
-async def receive_contract(
-    contract_id: uuid.UUID,
-    claims: AccessTokenClaims = _WRITE,
-    use_cases: ContractUseCases = Depends(get_contract_use_cases),
-) -> ContractResponse:
-    """The buyer confirms delivery, completing the contract."""
-    result = await use_cases.receive.execute(
-        tenant_id=claims.tenant_id, actor_user_id=claims.subject, contract_id=contract_id
-    )
-    return ContractResponse.model_validate(result)
-
-
-@router.post("/{contract_id}/dispute", response_model=ContractResponse)
+@router.post("/{contract_id}/dispute", response_model=ContractResponse, dependencies=_SETTLE)
 async def dispute_contract(
     contract_id: uuid.UUID,
     payload: DisputeRequest,

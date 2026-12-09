@@ -11,6 +11,7 @@ from perichain.application.ports.repositories import (
     ICandidateProjection,
     IListingRepository,
 )
+from perichain.application.ports.shipments import ICarrierDirectory
 from perichain.domain.catalog.matching import category_vector
 from perichain.domain.catalog.models import CounterpartyCandidate
 from perichain.domain.common.events import AuditAction
@@ -91,10 +92,12 @@ class UpdateLocationUseCase:
         profiles: IBusinessProfileRepository,
         geocoder: IGeocoder,
         project: ProjectMatchCandidatesUseCase,
+        carriers: ICarrierDirectory,
     ) -> None:
         self._profiles = profiles
         self._geocoder = geocoder
         self._project = project
+        self._carriers = carriers
 
     async def execute(
         self, *, tenant_id: uuid.UUID, address_line: str, pin_code: str, state: str
@@ -118,6 +121,7 @@ class UpdateLocationUseCase:
         moved.set_location(found.latitude if found else None, found.longitude if found else None)
         await self._profiles.save(moved)
         await self._project.execute(tenant_id)
+        await self._carriers.sync(moved)
         return moved
 
 
@@ -184,7 +188,9 @@ class SetSuspensionUseCase:
         profiles: IBusinessProfileRepository,
         project: ProjectMatchCandidatesUseCase,
         audit: IAuditSink,
+        carriers: ICarrierDirectory,
     ) -> None:
+        self._carriers = carriers
         self._profiles = profiles
         self._project = project
         self._audit = audit
@@ -202,6 +208,7 @@ class SetSuspensionUseCase:
         await self._profiles.save(profile)
         if suspend:
             await self._project.execute(tenant_id)
+        await self._carriers.sync(profile)
         await record_audit_event(
             self._audit,
             tenant_id=tenant_id,

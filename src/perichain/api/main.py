@@ -28,6 +28,7 @@ from perichain.api.v1.catalog.router import router as catalog_router
 from perichain.api.v1.contracts.router import router as contracts_router
 from perichain.api.v1.onboarding.router import router as onboarding_router
 from perichain.api.v1.registry.router import router as registry_router
+from perichain.api.v1.shipments.router import router as shipments_router
 from perichain.api.v1.telemetry.router import router as telemetry_router
 from perichain.domain.common.exceptions import (
     AccountSuspendedException,
@@ -246,6 +247,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
     app.include_router(admin_router, prefix=prefix)
     app.include_router(registry_router, prefix=prefix)
     app.include_router(contracts_router, prefix=prefix)
+    app.include_router(shipments_router, prefix=prefix)
     app.include_router(catalog_router, prefix=prefix)
     app.include_router(telemetry_router, prefix=prefix)
 

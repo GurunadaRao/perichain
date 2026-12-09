@@ -105,6 +105,30 @@ async def _act(
     return await client.post(f"{V1}/contracts/{contract_id}/{verb}", json=body or None, headers=me.headers)
 
 
+async def _shipment(client: httpx.AsyncClient, seller: Actor, contract_id: str) -> str:
+    r = await client.post(
+        f"{V1}/contracts/{contract_id}/shipment",
+        json={
+            "vehicle_number": "AP37TA1234",
+            "driver_name": "Ravi",
+            "driver_phone": "+919800000000",
+            "planned_pickup_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        },
+        headers=seller.headers,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _ship(client: httpx.AsyncClient, seller: Actor, contract_id: str) -> str:
+    """Plans a shipment carried by the seller and hands the goods over."""
+    sid = await _shipment(client, seller, contract_id)
+    for verb, body in (("assign", {"carrier": "SELLER"}), ("pickup", None)):
+        r = await client.post(f"{V1}/shipments/{sid}/{verb}", json=body, headers=seller.headers)
+        assert r.status_code == 200, r.text
+    return sid
+
+
 async def _listing(client: httpx.AsyncClient, actor: Actor) -> dict[str, Any]:
     r = await client.get(f"{V1}/registry/listings", headers=actor.headers)
     return next(i for i in r.json() if i["id"] == str(actor.listing))
@@ -226,6 +250,15 @@ async def test_seller_led_reserves_at_offer_and_either_exit_frees_the_stock(db_e
     await _act(client, seller, third, "cancel")
     assert await _free(db_env, seller) == 500
 
+    # A strawberry contract cannot hold the seller's own dairy stock.
+    strawberries = seller.listing
+    await _stock(client, seller, "500", "DAIRY")
+    mixed = (await _create(client, seller, buyer, "SELLER"))["id"]
+    refused = await _act(client, seller, mixed, "offer", listing_id=str(seller.listing))
+    assert refused.status_code == 400, refused.text
+    assert (await _listing(client, seller))["reserved_kg"] == "0.000"
+    seller.listing = strawberries
+
     # A listing that is not yours is not found (and cannot be reserved).
     fourth = (await _create(client, seller, buyer, "SELLER"))["id"]
     wrong = await _act(client, seller, fourth, "offer", listing_id=str(buyer.listing))
@@ -250,15 +283,6 @@ async def test_repeats_hold_stock_once_and_a_shortfall_changes_nothing(db_env) -
     assert [e["seq"] for e in events["items"]] == [1, 2, 3] and events["chain_valid"]
 
     # 50 kg are free; a second contract for 100 kg must fail and leave no trace.
-    # A strawberry contract cannot hold the seller's own dairy stock.
-    strawberries = seller.listing
-    await _stock(client, seller, "500", "DAIRY")
-    mixed = (await _create(client, seller, buyer, "SELLER"))["id"]
-    refused = await _act(client, seller, mixed, "offer", listing_id=str(seller.listing))
-    assert refused.status_code == 400, refused.text
-    assert (await _listing(client, seller))["reserved_kg"] == "0.000"
-    seller.listing = strawberries
-
     big = (await _create(client, buyer, seller, "BUYER", quantity=100))["id"]
     await _act(client, buyer, big, "offer")
     short = await _act(client, seller, big, "accept", listing_id=str(seller.listing))
@@ -445,33 +469,6 @@ async def test_creation_errors_listing_and_the_state_filter(db_env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_shipping_takes_the_stock_once_and_receipt_fulfils(db_env) -> None:
-    client: httpx.AsyncClient = db_env.client
-    w = await _world(db_env, "buyer", "seller", "outsider")
-    buyer, seller, outsider = w["buyer"], w["seller"], w["outsider"]
-    await _stock(client, seller, "100")  # the whole listing, so reserved == available
-
-    cid = (await _create(client, buyer, seller, "BUYER"))["id"]
-    await _act(client, buyer, cid, "offer")
-    await _act(client, seller, cid, "accept", listing_id=str(seller.listing))
-    assert (await _act(client, outsider, cid, "ship")).status_code == 404
-    assert (await _act(client, buyer, cid, "ship")).status_code == 400
-
-    for _ in range(2):  # a repeat must not take the stock twice
-        shipped = await _act(client, seller, cid, "ship")
-        assert shipped.status_code == 200, shipped.text
-    mine = await _listing(client, seller)
-    assert (mine["available_kg"], mine["reserved_kg"]) == ("0.000", "0.000")
-    assert (await _act(client, buyer, cid, "cancel")).status_code >= 400
-
-    assert (await _act(client, seller, cid, "receive")).status_code == 400
-    assert (await _act(client, buyer, cid, "receive")).json()["state"] == "FULFILLED"
-    events = (await client.get(f"{V1}/contracts/{cid}/events", headers=seller.headers)).json()
-    assert [e["action"] for e in events["items"]][-2:] == ["SHIPPED", "RECEIVED"]
-    assert events["chain_valid"] is True
-
-
-@pytest.mark.asyncio
 async def test_the_platform_sees_a_contract_only_once_disputed_and_settles_it(db_env) -> None:
     client: httpx.AsyncClient = db_env.client
     w = await _world(db_env, "buyer", "seller", "outsider")
@@ -482,7 +479,7 @@ async def test_the_platform_sees_a_contract_only_once_disputed_and_settles_it(db
     cid = (await _create(client, buyer, seller, "BUYER"))["id"]
     await _act(client, buyer, cid, "offer")
     await _act(client, seller, cid, "accept", listing_id=str(seller.listing))
-    await _act(client, seller, cid, "ship")
+    await _ship(client, seller, cid)
 
     async def resolve(headers: dict[str, str], outcome: str = "BREACHED") -> httpx.Response:
         body = {"outcome": outcome, "note": "Photos show spoilage"}
@@ -546,7 +543,7 @@ async def test_opening_listings_releases_only_holds_whose_window_has_passed(db_e
         return cid
 
     lapsed, live, shipped = await accepted(), await accepted(), await accepted()
-    await _act(client, seller, shipped, "ship")
+    await _ship(client, seller, shipped)
     past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     async with db_env.engine.begin() as c:
         await c.execute(

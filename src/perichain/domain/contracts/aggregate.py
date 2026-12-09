@@ -280,6 +280,21 @@ class Contract(BaseEntity):
             head=head,
         )
 
+    def accept_by_lapse(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead
+    ) -> ContractEvent:
+        """The buyer's inspection window closed unanswered. Recorded as its own action, with
+        whichever party's request noticed it as the actor."""
+        self._party(actor_tenant_id)
+        self._require_state(ContractState.IN_TRANSIT)
+        return self.transition_to(
+            ContractState.FULFILLED,
+            action="AUTO_ACCEPTED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+        )
+
     def dispute(
         self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead, reason: str
     ) -> ContractEvent:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from typing import BinaryIO, Protocol
+from typing import Protocol
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,22 +14,12 @@ class PresignedUpload:
     upload_url: str
     expires_in_seconds: int
     content_type: str
+    #: Form fields to send with the file in a multipart POST to ``upload_url``.
+    fields: dict[str, str]
 
 
 class IObjectStore(Protocol):
     """Port for tenant-isolated object storage (MinIO / S3)."""
-
-    async def upload(
-        self,
-        tenant_id: uuid.UUID,
-        category: str,
-        entity_id: uuid.UUID,
-        filename: str,
-        data: BinaryIO,
-        content_type: str,
-    ) -> str:
-        """Uploads a file into tenant namespace and returns a storage key."""
-        ...
 
     async def generate_presigned_url(self, storage_key: str, expires_in_seconds: int = 900) -> str:
         """Generates a temporary, scoped URL for authorized download."""
@@ -42,10 +32,16 @@ class IObjectStore(Protocol):
         category: str,
         entity_id: uuid.UUID,
         filename: str,
-        content_type: str = "application/octet-stream",
-        expires_in_seconds: int = 900,
+        content_type: str,
+        max_bytes: int,
+        expires_in_seconds: int = 300,
     ) -> PresignedUpload:
-        """Grants a time-bound upload to one key under /{tenant_id}/{category}/{entity_id}/."""
+        """Grants a time-bound upload to one key under /{tenant_id}/{category}/{entity_id}/.
+        The store itself enforces the content type and size."""
+        ...
+
+    async def seal(self, source_key: str, sealed_key: str) -> bool:
+        """Copies an upload to a key no grant can write to. False if nothing was uploaded."""
         ...
 
 

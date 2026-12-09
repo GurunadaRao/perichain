@@ -32,6 +32,8 @@ from perichain.application.ports.repositories import (
     ITenantRepository,
     IUserRepository,
 )
+from perichain.application.ports.shipments import ICarrierDirectory, IShipmentRepository
+from perichain.application.ports.storage import IObjectStore
 from perichain.infrastructure.cache.cache import InMemoryCache, RedisCache
 from perichain.infrastructure.cache.rate_limiter import InMemoryRateLimiter, RedisRateLimiter
 from perichain.infrastructure.config import Settings
@@ -71,6 +73,11 @@ from perichain.infrastructure.persistence.sqlalchemy_repositories import (
     SQLAlchemyTenantRepository,
     SQLAlchemyUserRepository,
 )
+from perichain.infrastructure.persistence.sqlalchemy_shipments import (
+    InMemoryCarrierDirectory,
+    SQLAlchemyCarrierDirectory,
+    SQLAlchemyShipmentRepository,
+)
 from perichain.infrastructure.security.otp_service import (
     DeliveryConfig,
     MockOTPVerificationService,
@@ -78,6 +85,7 @@ from perichain.infrastructure.security.otp_service import (
 )
 from perichain.infrastructure.security.password_hasher import Argon2idPasswordHasher
 from perichain.infrastructure.security.token_service import JwtTokenService, TokenServiceConfig
+from perichain.infrastructure.storage.minio_store import InMemoryObjectStore, MinioObjectStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +114,9 @@ class AppServices:
     contract_event_factory: Callable[[AsyncSession], IContractEventLog]
     inventory_factory: Callable[[AsyncSession], IInventoryLockPort]
     directory_factory: Callable[[AsyncSession], IPublicDirectory]
+    shipment_repository_factory: Callable[[AsyncSession], IShipmentRepository]
+    carrier_directory_factory: Callable[[AsyncSession], ICarrierDirectory]
+    object_store: IObjectStore
     geocoder: IGeocoder
     matching_policy: MatchingPolicy
     security_events: ISecurityEvents
@@ -196,6 +207,15 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
         geocoder=PinCentroidGeocoder(),
         matching_policy=MatchingPolicy(),
         security_events=StructlogSecurityEvents(),
+        shipment_repository_factory=SQLAlchemyShipmentRepository,
+        carrier_directory_factory=SQLAlchemyCarrierDirectory,
+        object_store=MinioObjectStore(
+            endpoint=cfg.MINIO_ENDPOINT,
+            access_key=cfg.MINIO_ACCESS_KEY,
+            secret_key=cfg.MINIO_SECRET_KEY,
+            bucket=cfg.MINIO_BUCKET_NAME,
+            secure=cfg.MINIO_SECURE,
+        ),
         uses_database=True,
     )
 
@@ -216,6 +236,7 @@ def build_in_memory_services(
     audit = InMemoryAuditSink()
     candidates = InMemoryCounterpartySearch()
     listings = InMemoryListingRepository()
+    carriers = InMemoryCarrierDirectory()
     otp_service: IOTPVerificationService = MockOTPVerificationService(
         secret=secret, code_length=cfg.OTP_CODE_LENGTH
     )
@@ -244,5 +265,8 @@ def build_in_memory_services(
         geocoder=PinCentroidGeocoder(),
         matching_policy=MatchingPolicy(),
         security_events=RecordingSecurityEvents(),
+        shipment_repository_factory=SQLAlchemyShipmentRepository,
+        carrier_directory_factory=lambda _session: carriers,
+        object_store=InMemoryObjectStore(),
         uses_database=False,
     )

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from perichain.application.shipments.use_cases import ProofView
 from perichain.domain.contracts.aggregate import Contract, Party
 from perichain.domain.contracts.terms import ContractTerms
 
@@ -28,6 +29,7 @@ class ContractTermsCommand:
     delivery_window_end: datetime
     penalty_per_hour_delay: float
     penalty_per_excursion_hour: float
+    product_category: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,10 +67,12 @@ class ContractTermsResult:
     delivery_window_end: datetime
     penalty_per_hour_delay: float
     penalty_per_excursion_hour: float
+    product_category: str | None
 
     @classmethod
     def from_terms(cls, terms: ContractTerms) -> ContractTermsResult:
         return cls(
+            product_category=terms.product_category,
             commodity_name=terms.commodity_name,
             quantity_kg=float(terms.quantity_kg),
             quality_grade=terms.quality_grade,
@@ -139,6 +143,7 @@ class DisputeResult:
     quantity_kg: float
     raised_by: str
     reason: str
+    proof: ProofView | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +177,7 @@ def to_domain_terms(command: ContractTermsCommand) -> ContractTerms:
     from perichain.domain.common.value_objects import GeoCoordinates, Money, TemperatureRange
 
     return ContractTerms(
+        product_category=command.product_category.strip().upper(),
         commodity_name=command.commodity_name,
         quantity_kg=Decimal(str(command.quantity_kg)),
         quality_grade=command.quality_grade,

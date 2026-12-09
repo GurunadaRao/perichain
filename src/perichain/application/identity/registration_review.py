@@ -12,6 +12,7 @@ from perichain.application.ports.repositories import (
     IRegistrationApplicationRepository,
     IUserRepository,
 )
+from perichain.application.ports.shipments import ICarrierDirectory
 from perichain.domain.common.events import AuditAction
 from perichain.domain.common.exceptions import EntityNotFoundException, InvariantViolationException
 from perichain.domain.identity.models import User
@@ -122,9 +123,10 @@ class ApproveRegistrationUseCase(_ReviewUseCase):
     No search rows are written: listings need an approved profile, so none exist yet.
     """
 
-    def __init__(self, *, geocoder: IGeocoder, **kwargs: Any) -> None:
+    def __init__(self, *, geocoder: IGeocoder, carriers: ICarrierDirectory, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._geocoder = geocoder
+        self._carriers = carriers
 
     async def execute(self, *, application_id: uuid.UUID, admin_id: uuid.UUID) -> RegistrationReview:
         application, user, profile = await self._load(application_id)
@@ -138,6 +140,7 @@ class ApproveRegistrationUseCase(_ReviewUseCase):
         await self._applications.save(application)
         await self._users.save(user)
         await self._profiles.save(profile)
+        await self._carriers.sync(profile)
         await record_audit_event(
             self._audit,
             tenant_id=application.tenant_id,

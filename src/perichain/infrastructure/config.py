@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     MINIO_BUCKET_NAME: str = "perichain-evidence"
     MINIO_SECURE: bool = False
 
+    # Shipments: how long a buyer has to accept or reject after the carrier says delivered.
+    INSPECTION_WINDOW_HOURS: int = Field(default=24, ge=1)
+
     # Telemetry
     TELEMETRY_DEDUP_TTL_SECONDS: int = 86400
     EXCURSION_DURATION_THRESHOLD_MINUTES: int = 20

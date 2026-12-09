@@ -23,6 +23,7 @@ from perichain.domain.identity.permissions import Permission
 router = APIRouter(prefix="/registry", tags=["Registry"])
 
 _MANAGE = Depends(require_permissions(Permission.REGISTRY_MANAGE))
+_STOCK = Depends(require_permissions(Permission.LISTINGS_MANAGE))
 
 
 @router.get("/profile", response_model=ProfileResponse)
@@ -50,7 +51,7 @@ async def update_location(
 @router.post("/listings", response_model=ListingResponse)
 async def upsert_listing(
     payload: ListingRequest,
-    claims: AccessTokenClaims = _MANAGE,
+    claims: AccessTokenClaims = _STOCK,
     use_cases: RegistryUseCases = Depends(get_registry_use_cases),
 ) -> ListingResponse:
     """Set the quantity you have available for one product (created or replaced)."""
@@ -64,7 +65,7 @@ async def upsert_listing(
 
 @router.get("/listings", response_model=list[ListingResponse])
 async def list_listings(
-    claims: AccessTokenClaims = _MANAGE,
+    claims: AccessTokenClaims = _STOCK,
     use_cases: RegistryUseCases = Depends(get_registry_use_cases),
     contracts: ContractUseCases = Depends(get_contract_use_cases),
     session: AsyncSession | None = Depends(get_request_db_session),

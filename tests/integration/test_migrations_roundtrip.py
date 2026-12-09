@@ -30,6 +30,10 @@ TABLES = {
     "contract_versions",
     "contract_events",
     "reservations",
+    "shipments",
+    "shipment_events",
+    "delivery_proofs",
+    "carrier_directory",
 }
 
 

@@ -2,17 +2,13 @@
 
 ## Built: fulfilment
 
-| Action | Who | From | To | Stock |
-|---|---|---|---|---|
-| `POST /contracts/{id}/ship` | seller | ACCEPTED | IN_TRANSIT | reserved quantity leaves the listing |
-| `POST /contracts/{id}/receive` | buyer | IN_TRANSIT | FULFILLED | none |
+A contract moves through its shipment (see [shipments.md](shipments.md)): pickup
+takes it from ACCEPTED to IN_TRANSIT and the reserved quantity leaves the listing;
+the buyer's delivery proof, or silence past the inspection window, takes it to
+FULFILLED. The former `/ship` and `/receive` routes are removed.
 
-No migration: the state machine already had these states. Stock is consumed at
-shipping because that is the seller's own request, so plain tenant RLS covers it.
 A consumed reservation is stored as `RELEASED`; the `SHIPPED` event is the record.
 Cancel is refused once goods are in transit.
-
-As with accept, "who may ship or receive" is enforced in the use case, not by RLS.
 
 ## Built: disputes (migration 0007)
 
@@ -48,7 +44,7 @@ worker, so a seller who never looks keeps the hold.
 
 `POST /admin/businesses/{tenant_id}/suspend` and `/reinstate` (reason required,
 audited). A suspended business leaves search and cannot create, offer or accept
-contracts or change listings; it can still cancel, ship, receive and dispute. The
+contracts or change listings; it can still cancel, move its shipments and dispute. The
 database refuses any status change from outside platform scope.
 
 Limit: a counterparty can still accept an offer the business sent before it was

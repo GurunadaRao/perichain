@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import cast
 
 from fastapi import Depends, Request
@@ -17,11 +18,9 @@ from perichain.application.contracts.use_cases import (
     ListContractsUseCase,
     ListDisputesUseCase,
     OfferContractUseCase,
-    ReceiveContractUseCase,
     RejectContractUseCase,
     ReleaseLapsedHoldsUseCase,
     ResolveDisputeUseCase,
-    ShipContractUseCase,
 )
 from perichain.application.identity.authenticate import (
     AuthenticateUserUseCase,
@@ -57,6 +56,7 @@ from perichain.application.registry.use_cases import (
     UpdateLocationUseCase,
     UpsertListingUseCase,
 )
+from perichain.application.shipments.use_cases import ShipmentService
 from perichain.infrastructure.bootstrap import AppServices
 from perichain.infrastructure.database.engine import get_db_session
 
@@ -112,8 +112,6 @@ class ContractUseCases:
     accept: AcceptContractUseCase
     reject: RejectContractUseCase
     cancel: CancelContractUseCase
-    ship: ShipContractUseCase
-    receive: ReceiveContractUseCase
     dispute: DisputeContractUseCase
     disputes: ListDisputesUseCase
     resolve: ResolveDisputeUseCase
@@ -222,6 +220,7 @@ def get_identity_use_cases(
             profiles=profiles,
             audit=audit,
             geocoder=services.geocoder,
+            carriers=services.carrier_directory_factory(db_session),
         ),
         reject_registration=RejectRegistrationUseCase(
             users=users, applications=applications, profiles=profiles, audit=audit
@@ -241,15 +240,19 @@ def get_registry_use_cases(
         listings=listings,
         projection=services.candidate_projection_factory(db_session),
     )
+    carriers = services.carrier_directory_factory(db_session)
     return RegistryUseCases(
         get_profile=GetProfileUseCase(profiles=profiles),
         update_location=UpdateLocationUseCase(
-            profiles=profiles, geocoder=services.geocoder, project=project
+            profiles=profiles, geocoder=services.geocoder, project=project, carriers=carriers
         ),
         upsert_listing=UpsertListingUseCase(profiles=profiles, listings=listings, project=project),
         list_listings=ListListingsUseCase(listings=listings, project=project),
         set_suspension=SetSuspensionUseCase(
-            profiles=profiles, project=project, audit=services.audit_factory(db_session)
+            profiles=profiles,
+            project=project,
+            audit=services.audit_factory(db_session),
+            carriers=carriers,
         ),
     )
 
@@ -263,6 +266,7 @@ def get_contract_use_cases(
     events = services.contract_event_factory(db_session)
     profiles = services.profile_repository_factory(db_session)
     inventory = services.inventory_factory(db_session)
+    shipments = services.shipment_repository_factory(db_session)
     project = ProjectMatchCandidatesUseCase(
         profiles=profiles,
         listings=services.listing_repository_factory(db_session),
@@ -278,18 +282,45 @@ def get_contract_use_cases(
         offer=OfferContractUseCase(profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project),
         accept=AcceptContractUseCase(profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project),
         reject=RejectContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
-        cancel=CancelContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
-        ship=ShipContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
-        receive=ReceiveContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
-        dispute=DisputeContractUseCase(contracts=contracts, events=events, inventory=inventory, project=project),
-        disputes=ListDisputesUseCase(contracts=contracts, events=events),
-        resolve=ResolveDisputeUseCase(contracts=contracts, events=events),
+        cancel=CancelContractUseCase(
+            shipments=shipments, contracts=contracts, events=events, inventory=inventory, project=project
+        ),
+        dispute=DisputeContractUseCase(
+            shipments=shipments, contracts=contracts, events=events, inventory=inventory, project=project
+        ),
+        disputes=ListDisputesUseCase(
+            contracts=contracts, events=events, shipments=shipments, store=services.object_store
+        ),
+        resolve=ResolveDisputeUseCase(contracts=contracts, events=events, shipments=shipments),
         release_lapsed=ReleaseLapsedHoldsUseCase(
-            contracts=contracts, events=events, inventory=inventory, project=project
+            shipments=shipments, contracts=contracts, events=events, inventory=inventory, project=project
         ),
         get=GetContractUseCase(contracts=contracts),
         list=ListContractsUseCase(contracts=contracts),
         events=ListContractEventsUseCase(contracts=contracts, events=events),
+    )
+
+
+def get_shipment_service(
+    session: AsyncSession | None = Depends(get_request_db_session),
+    services: AppServices = Depends(get_services),
+) -> ShipmentService:
+    db_session = cast(AsyncSession, session)
+    profiles = services.profile_repository_factory(db_session)
+    return ShipmentService(
+        shipments=services.shipment_repository_factory(db_session),
+        contracts=services.contract_repository_factory(db_session),
+        contract_events=services.contract_event_factory(db_session),
+        inventory=services.inventory_factory(db_session),
+        project=ProjectMatchCandidatesUseCase(
+            profiles=profiles,
+            listings=services.listing_repository_factory(db_session),
+            projection=services.candidate_projection_factory(db_session),
+        ),
+        profiles=profiles,
+        carriers=services.carrier_directory_factory(db_session),
+        store=services.object_store,
+        inspection_window=timedelta(hours=services.settings.INSPECTION_WINDOW_HOURS),
     )
 
 

@@ -331,3 +331,69 @@ class ContractEventModel(Base):
     )
     buyer_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     seller_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+
+
+class ShipmentModel(Base, TimestampMixin):
+    """One delivery per contract, shared by buyer, seller and carrier."""
+
+    __tablename__ = "shipments"
+    __table_args__ = (UniqueConstraint("contract_id", name="uq_shipments_contract"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    contract_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    buyer_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    seller_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    carrier_tenant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    carrier_name: Mapped[str | None] = mapped_column(String(255))
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    resume_state: Mapped[str | None] = mapped_column(String(16))
+    problem_by_tenant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    details: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    vehicle_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    driver_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    driver_phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    planned_pickup_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ShipmentEventModel(Base):
+    __tablename__ = "shipment_events"
+    __table_args__ = (UniqueConstraint("shipment_id", "seq", name="uq_shipment_events_seq"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    shipment_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class DeliveryProofModel(Base):
+    __tablename__ = "delivery_proofs"
+
+    shipment_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    quantity_received_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    condition: Mapped[str] = mapped_column(String(256), nullable=False)
+    accepted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    photo_keys: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class CarrierDirectoryModel(Base):
+    __tablename__ = "carrier_directory"
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, unique=True)
+    legal_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)

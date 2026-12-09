@@ -168,6 +168,8 @@ async def db_env():
         DATABASE_SYNC_URL=str(test_url.set(drivername="postgresql")),
         REDIS_URL=TEST_REDIS_URL,
         SECRET_KEY="test-only-secret-key-with-at-least-32-characters",
+        MINIO_ACCESS_KEY="minioadmin",  # the docker-compose development credentials
+        MINIO_SECRET_KEY="minioadmin",
     )
     services = build_default_services(cfg)
     session_factory = async_sessionmaker(

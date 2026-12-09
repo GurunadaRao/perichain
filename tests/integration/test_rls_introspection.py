@@ -83,6 +83,32 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "reservations_seller_update": "UPDATE",
         "reservations_buyer_release": "UPDATE",
     },
+    # Shared by buyer, seller and carrier. Events and proofs are insert-only.
+    "shipments": {
+        "shipments_member_select": "SELECT",
+        "shipments_member_update": "UPDATE",
+        "shipments_seller_insert": "INSERT",
+        "shipments_platform_select": "SELECT",
+        "shipments_platform_update": "UPDATE",
+    },
+    "shipment_events": {
+        "shipment_events_member_select": "SELECT",
+        "shipment_events_insert": "INSERT",
+        "shipment_events_platform_select": "SELECT",
+        "shipment_events_platform_insert": "INSERT",
+    },
+    "delivery_proofs": {
+        "delivery_proofs_member_select": "SELECT",
+        "delivery_proofs_buyer_insert": "INSERT",
+        "delivery_proofs_platform_select": "SELECT",
+    },
+    # A public directory: any tenant reads it; a carrier writes only its own row.
+    "carrier_directory": {
+        "carrier_directory_select": "SELECT",
+        "carrier_directory_insert": "INSERT",
+        "carrier_directory_update": "UPDATE",
+        "carrier_directory_delete": "DELETE",
+    },
     "registration_applications": {
         "registration_applications_select": "SELECT",
         "registration_applications_insert": "INSERT",
@@ -91,8 +117,16 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
 }
 
 # Policies that deliberately expose rows to tenants other than the owner.
-# The platform_* pair is limited to disputed contracts (see 0007).
-CROSS_TENANT_SELECT = {"match_candidates_select", "contracts_platform_select", "contract_events_platform_select"}
+# The platform_* policies are limited to disputed contracts (see 0007 and 0009).
+CROSS_TENANT_SELECT = {
+    "match_candidates_select",
+    "carrier_directory_select",
+    "contracts_platform_select",
+    "contract_events_platform_select",
+    "shipments_platform_select",
+    "shipment_events_platform_select",
+    "delivery_proofs_platform_select",
+}
 
 
 async def tables_without_forced_rls(connection: AsyncConnection) -> list[str]:

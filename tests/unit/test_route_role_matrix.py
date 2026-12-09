@@ -69,8 +69,22 @@ ROUTE_ACCESS: dict[tuple[str, str], str] = {
     ("POST", f"{V1}/contracts/{{contract_id}}/accept"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/reject"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/cancel"): AUTHENTICATED,
-    ("POST", f"{V1}/contracts/{{contract_id}}/ship"): AUTHENTICATED,
-    ("POST", f"{V1}/contracts/{{contract_id}}/receive"): AUTHENTICATED,
+    ("POST", f"{V1}/contracts/{{contract_id}}/shipment"): AUTHENTICATED,
+    ("GET", f"{V1}/carriers"): AUTHENTICATED,
+    ("GET", f"{V1}/shipments"): AUTHENTICATED,
+    ("GET", f"{V1}/shipments/{{shipment_id}}"): AUTHENTICATED,
+    ("GET", f"{V1}/shipments/{{shipment_id}}/events"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/assign"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/decline"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/pickup"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/depart"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/arrive"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/deliver"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/checkpoints"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/problem"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/problem/clear"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/photos"): AUTHENTICATED,
+    ("POST", f"{V1}/shipments/{{shipment_id}}/proof"): AUTHENTICATED,
     ("POST", f"{V1}/contracts/{{contract_id}}/dispute"): AUTHENTICATED,
     ("GET", f"{V1}/admin/disputes"): PLATFORM_ADMIN_DB,
     ("POST", f"{V1}/admin/disputes/{{contract_id}}/resolve"): PLATFORM_ADMIN_DB,
@@ -98,6 +112,7 @@ def _concrete(path: str) -> str:
         .replace("{application_id}", str(uuid.uuid4()))
         .replace("{contract_id}", str(uuid.uuid4()))
         .replace("{tenant_id}", str(uuid.uuid4()))
+        .replace("{shipment_id}", str(uuid.uuid4()))
     )
 
 

@@ -20,12 +20,17 @@ from perichain.application.ports.repositories import (
     IContractRepository,
     IPublicDirectory,
 )
+from perichain.application.ports.shipments import IShipmentRepository
+from perichain.application.ports.storage import IObjectStore
 from perichain.application.registry.use_cases import ProjectMatchCandidatesUseCase
+from perichain.application.shipments.sync import ContractChange, sync_shipment
+from perichain.application.shipments.use_cases import proof_view
 from perichain.domain.common.exceptions import EntityNotFoundException, InvariantViolationException
 from perichain.domain.contracts.aggregate import Contract, Party
 from perichain.domain.contracts.events import ContractEvent, verify_chain
 from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.registry.profile import ProfileStatus
+from perichain.domain.shipments.shipment import Actor
 
 
 def _validate_pagination(limit: int, offset: int) -> None:
@@ -161,12 +166,12 @@ class _ActionUseCase:
             buyer_tenant_id=contract.buyer_tenant_id,
             seller_tenant_id=contract.seller_tenant_id,
             quantity_kg=float(contract.active_terms.quantity_kg),
+            product_category=contract.active_terms.product_category,
         )
         await self._project.execute(contract.seller_tenant_id)
 
     async def _release(self, contract: Contract, party: Party) -> None:
         if contract.locked_listing_id is None:
-            product_category=contract.active_terms.product_category,
             return
         await self._inventory.release(contract_id=contract.id)
         if party is Party.SELLER:  # only the seller's session can refresh its search rows
@@ -290,7 +295,27 @@ class RejectContractUseCase(_ActionUseCase):
         )
 
 
-class CancelContractUseCase(_ActionUseCase):
+class _ShipmentAwareUseCase(_ActionUseCase):
+    """Actions that must keep the contract's shipment in step."""
+
+    def __init__(
+        self,
+        *,
+        shipments: IShipmentRepository,
+        contracts: IContractRepository,
+        events: IContractEventLog,
+        inventory: IInventoryLockPort,
+        project: ProjectMatchCandidatesUseCase,
+    ) -> None:
+        super().__init__(contracts=contracts, events=events, inventory=inventory, project=project)
+        self._shipments = shipments
+
+    async def _cancelled(self, contract: Contract, party: Party, actor: Actor) -> None:
+        await self._release(contract, party)
+        await sync_shipment(self._shipments, contract.id, actor, ContractChange.CANCELLED)
+
+
+class CancelContractUseCase(_ShipmentAwareUseCase):
     """Either party, while the contract is a draft, offered or accepted."""
 
     async def execute(
@@ -314,54 +339,11 @@ class CancelContractUseCase(_ActionUseCase):
             contract_id=contract_id,
             already=lambda c, _p: c.state is ContractState.CANCELLED,
             act=act,
-            after=self._release,
+            after=lambda c, p: self._cancelled(c, p, Actor(tenant_id, actor_user_id)),
         )
 
 
-class ShipContractUseCase(_ActionUseCase):
-    """Seller's session: the reserved stock leaves the listing."""
-
-    async def execute(
-        self, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, contract_id: uuid.UUID
-    ) -> ContractResult:
-        async def act(contract: Contract, _party: Party) -> ContractEvent:
-            return contract.ship(
-                actor_tenant_id=tenant_id, actor_user_id=actor_user_id, head=await self._events.head(contract.id)
-            )
-
-        async def after(contract: Contract, _party: Party) -> None:
-            await self._inventory.consume(contract_id=contract.id)
-            await self._project.execute(contract.seller_tenant_id)
-
-        return await self._run(
-            tenant_id=tenant_id,
-            contract_id=contract_id,
-            already=lambda c, p: c.state is ContractState.IN_TRANSIT and p is Party.SELLER,
-            act=act,
-            after=after,
-        )
-
-
-class ReceiveContractUseCase(_ActionUseCase):
-    """Buyer confirms delivery; the contract is fulfilled."""
-
-    async def execute(
-        self, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, contract_id: uuid.UUID
-    ) -> ContractResult:
-        async def act(contract: Contract, _party: Party) -> ContractEvent:
-            return contract.receive(
-                actor_tenant_id=tenant_id, actor_user_id=actor_user_id, head=await self._events.head(contract.id)
-            )
-
-        return await self._run(
-            tenant_id=tenant_id,
-            contract_id=contract_id,
-            already=lambda c, p: c.state is ContractState.FULFILLED and p is Party.BUYER,
-            act=act,
-        )
-
-
-class DisputeContractUseCase(_ActionUseCase):
+class DisputeContractUseCase(_ShipmentAwareUseCase):
     """Either party reports that a shipment went wrong; the platform decides."""
 
     async def execute(
@@ -380,15 +362,27 @@ class DisputeContractUseCase(_ActionUseCase):
             contract_id=contract_id,
             already=lambda c, _p: c.state is ContractState.DISPUTED,
             act=act,
+            after=lambda c, _p: sync_shipment(
+                self._shipments, c.id, Actor(tenant_id, actor_user_id), ContractChange.DISPUTED
+            ),
         )
 
 
 class ListDisputesUseCase:
-    """Platform admin: open disputes with the reason each was raised."""
+    """Platform admin: open disputes with the reason each was raised and any delivery proof."""
 
-    def __init__(self, *, contracts: IContractRepository, events: IContractEventLog) -> None:
+    def __init__(
+        self,
+        *,
+        contracts: IContractRepository,
+        events: IContractEventLog,
+        shipments: IShipmentRepository,
+        store: IObjectStore,
+    ) -> None:
         self._contracts = contracts
         self._events = events
+        self._shipments = shipments
+        self._store = store
 
     async def execute(self, *, limit: int, offset: int) -> list[DisputeResult]:
         _validate_pagination(limit, offset)
@@ -396,6 +390,7 @@ class ListDisputesUseCase:
         # ponytail: one event query per dispute (at most 100); join if disputes ever pile up.
         for contract in await self._contracts.list_disputed(limit=limit, offset=offset):
             raised = [e for e in await self._events.list_for_contract(contract.id) if e.action == "DISPUTED"]
+            shipment = await self._shipments.get_by_contract(contract.id)
             results.append(
                 DisputeResult(
                     id=contract.id,
@@ -405,15 +400,23 @@ class ListDisputesUseCase:
                     quantity_kg=float(contract.active_terms.quantity_kg),
                     raised_by=_party_label(contract, raised[-1].actor_tenant_id),
                     reason=str(raised[-1].payload.get("reason", "")),
+                    proof=await proof_view(self._shipments, self._store, shipment.id) if shipment else None,
                 )
             )
         return results
 
 
 class ResolveDisputeUseCase:
-    def __init__(self, *, contracts: IContractRepository, events: IContractEventLog) -> None:
+    def __init__(
+        self,
+        *,
+        contracts: IContractRepository,
+        events: IContractEventLog,
+        shipments: IShipmentRepository,
+    ) -> None:
         self._contracts = contracts
         self._events = events
+        self._shipments = shipments
 
     async def execute(
         self,
@@ -436,10 +439,12 @@ class ResolveDisputeUseCase:
         )
         await self._events.append(event)
         await self._contracts.save(contract)
+        change = ContractChange.UPHELD if outcome is ContractState.FULFILLED else ContractChange.BREACHED
+        await sync_shipment(self._shipments, contract.id, Actor(admin_tenant_id, admin_user_id), change)
         return contract.state
 
 
-class ReleaseLapsedHoldsUseCase(_ActionUseCase):
+class ReleaseLapsedHoldsUseCase(_ShipmentAwareUseCase):
     """Seller's session: cancel contracts still holding stock after their delivery window.
 
     Runs when the seller opens its listings, so no scheduled worker is needed. Goods
@@ -462,7 +467,11 @@ class ReleaseLapsedHoldsUseCase(_ActionUseCase):
         for held in await self._contracts.list_held_by_seller():
             if not settled(held, Party.SELLER):  # _run re-checks under the row lock
                 await self._run(
-                    tenant_id=tenant_id, contract_id=held.id, already=settled, act=act, after=self._release
+                    tenant_id=tenant_id,
+                    contract_id=held.id,
+                    already=settled,
+                    act=act,
+                    after=lambda c, p: self._cancelled(c, p, Actor(tenant_id, actor_user_id)),
                 )
 
 
@@ -530,8 +539,6 @@ __all__ = [
     "ListContractEventsUseCase",
     "ListContractsUseCase",
     "OfferContractUseCase",
-    "ReceiveContractUseCase",
     "RejectContractUseCase",
     "ReleaseLapsedHoldsUseCase",
-    "ShipContractUseCase",
 ]

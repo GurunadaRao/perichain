@@ -44,6 +44,16 @@ class RejectRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class DisputeProofResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    quantity_received_kg: float
+    condition: str
+    accepted: bool
+    notes: str | None
+    photo_urls: list[str]
+
+
 class DisputeResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -54,6 +64,7 @@ class DisputeResponse(BaseModel):
     quantity_kg: float
     raised_by: str
     reason: str
+    proof: DisputeProofResponse | None = None
 
 
 class ResolveDisputeRequest(BaseModel):
