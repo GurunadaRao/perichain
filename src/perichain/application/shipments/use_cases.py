@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from perichain.application.ports.completion import IComplianceRepository
 from perichain.application.ports.inventory import IInventoryLockPort
 from perichain.application.ports.repositories import (
     IBusinessProfileRepository,
@@ -17,6 +18,7 @@ from perichain.application.registry.use_cases import ProjectMatchCandidatesUseCa
 from perichain.domain.common.exceptions import EntityNotFoundException, InvariantViolationException
 from perichain.domain.common.value_objects import GeoCoordinates
 from perichain.domain.contracts.aggregate import Contract
+from perichain.domain.contracts.compliance import evaluate
 from perichain.domain.contracts.events import EventHead, verify_chain
 from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.shipments.shipment import (
@@ -39,6 +41,7 @@ _SEALED_CATEGORY = "pod"
 @dataclass(frozen=True, slots=True)
 class ProofView:
     quantity_received_kg: float
+    received_grade: str | None
     condition: str
     accepted: bool
     notes: str | None
@@ -97,6 +100,7 @@ async def proof_view(
     urls = [await store.generate_presigned_url(key) for key in proof.photo_keys]
     return ProofView(
         quantity_received_kg=proof.quantity_received_kg,
+        received_grade=proof.received_grade,
         condition=proof.condition,
         accepted=proof.accepted,
         notes=proof.notes,
@@ -141,8 +145,10 @@ class ShipmentService:
         profiles: IBusinessProfileRepository,
         carriers: ICarrierDirectory,
         store: IObjectStore,
+        compliance: IComplianceRepository,
         inspection_window: timedelta,
     ) -> None:
+        self._compliance = compliance
         self._shipments = shipments
         self._contracts = contracts
         self._contract_events = contract_events
@@ -177,6 +183,28 @@ class ShipmentService:
             raise EntityNotFoundException("Shipment", shipment_id)
         shipment, _ = await self._load(actor, shipment_id, lock=True)
         return contract, shipment
+
+    async def _write_report(
+        self,
+        contract: Contract,
+        shipment: Shipment,
+        *,
+        received_kg: float | None,
+        received_grade: str | None,
+        proved: bool,
+    ) -> None:
+        """Checks the delivery against the contract once, when the contract closes."""
+        report = evaluate(
+            contract.id,
+            contract.active_terms,
+            delivered_at=shipment.delivered_at,
+            received_kg=received_kg,
+            received_grade=received_grade,
+            proved=proved,
+        )
+        await self._compliance.add(
+            report, buyer_tenant_id=contract.buyer_tenant_id, seller_tenant_id=contract.seller_tenant_id
+        )
 
     async def _store_step(self, shipment: Shipment, event: ShipmentEvent) -> None:
         await self._shipments.append(event)
@@ -347,6 +375,8 @@ class ShipmentService:
             actor_user_id=actor.user_id,
             head=await self._contract_events.head(contract.id),
         )
+        # An amendment the buyer approved may have changed the quantity: hold what is now owed.
+        await self._inventory.resize(contract_id=contract.id, quantity_kg=float(contract.active_terms.quantity_kg))
         await self._inventory.consume(contract_id=contract.id)
         await self._project.execute(contract.seller_tenant_id)
         await self._contract_events.append(shipped)
@@ -439,6 +469,7 @@ class ShipmentService:
         shipment_id: uuid.UUID,
         *,
         quantity_received_kg: float,
+        received_grade: str | None,
         condition: str,
         accepted: bool,
         notes: str | None,
@@ -457,6 +488,7 @@ class ShipmentService:
                 DeliveryProof(
                     shipment_id=shipment.id,
                     quantity_received_kg=quantity_received_kg,
+                    received_grade=received_grade,
                     condition=condition,
                     accepted=accepted,
                     notes=notes,
@@ -471,6 +503,13 @@ class ShipmentService:
                     actor_tenant_id=actor.tenant_id, actor_user_id=actor.user_id, head=head
                 )
                 event = shipment.close(actor, shipment_head, "ACCEPTED")
+                await self._write_report(
+                    contract,
+                    shipment,
+                    received_kg=quantity_received_kg,
+                    received_grade=received_grade,
+                    proved=True,
+                )
             else:
                 contract_event = contract.dispute(
                     actor_tenant_id=actor.tenant_id,
@@ -508,5 +547,6 @@ class ShipmentService:
                 )
             )
             await self._contracts.save(contract)
+            await self._write_report(contract, shipment, received_kg=None, received_grade=None, proved=False)
             event = shipment.close(actor, await self._shipments.head(shipment.id), "AUTO_ACCEPTED")
             await self._store_step(shipment, event)

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.ports.repositories import IContractRepository
 from perichain.domain.common.value_objects import GeoCoordinates, Money, TemperatureRange
-from perichain.domain.contracts.aggregate import Contract, Party
+from perichain.domain.contracts.aggregate import Contract, Party, PendingAmendment
 from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.contracts.terms import ContractTerms, ContractVersion
 from perichain.infrastructure.database.models import ContractModel, ContractVersionModel
@@ -89,6 +89,33 @@ def _to_domain(row: ContractModel) -> Contract:
         ],
         locked_listing_id=row.locked_listing_id,
         locked_at=row.locked_at,
+        proposed_by=Party(row.proposed_by) if row.proposed_by else None,
+        pending=PendingAmendment(
+            terms=terms_from_json(row.pending_terms),
+            by=Party(row.pending_by or ""),
+            reason=row.pending_reason or "",
+        )
+        if row.pending_terms
+        else None,
+    )
+
+
+def _version_row(contract: Contract, version: ContractVersion) -> ContractVersionModel:
+    return ContractVersionModel(
+        id=version.id,
+        contract_id=contract.id,
+        buyer_tenant_id=contract.buyer_tenant_id,
+        seller_tenant_id=contract.seller_tenant_id,
+        version_number=version.version_number,
+        terms=terms_to_json(version.terms),
+        created_by_user_id=version.created_by_user_id,
+        change_reason=version.change_reason,
+        status=version.status,
+        approved_by_user_id=version.approved_by_user_id,
+        kind=version.kind,
+        proposed_by=version.proposed_by,
+        created_at=version.created_at,
+        updated_at=version.updated_at,
     )
 
 
@@ -136,13 +163,41 @@ class SQLAlchemyContractRepository(IContractRepository):
             select(ContractModel)
             .where(
                 ContractModel.seller_tenant_id == _CALLER,
-                ContractModel.state.in_((ContractState.OFFERED.value, ContractState.ACCEPTED.value)),
+                ContractModel.state.in_(
+                    (ContractState.OFFERED.value, ContractState.NEGOTIATING.value, ContractState.ACCEPTED.value)
+                ),
                 ContractModel.locked_listing_id.is_not(None),
             )
             .order_by(ContractModel.id)  # one lock order, so two sweeps cannot deadlock
         )
         rows = (await self._session.execute(statement)).scalars().all()
         return [_to_domain(row) for row in rows]
+
+    async def list_versions(self, contract_id: uuid.UUID) -> list[ContractVersion]:
+        rows = (
+            await self._session.execute(
+                select(ContractVersionModel)
+                .where(ContractVersionModel.contract_id == contract_id)
+                .order_by(ContractVersionModel.version_number)
+            )
+        ).scalars()
+        return [
+            ContractVersion(
+                id=row.id,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+                contract_id=row.contract_id,
+                version_number=row.version_number,
+                terms=terms_from_json(row.terms),
+                created_by_user_id=row.created_by_user_id,
+                change_reason=row.change_reason,
+                status=row.status,
+                approved_by_user_id=row.approved_by_user_id,
+                kind=row.kind,
+                proposed_by=row.proposed_by,
+            )
+            for row in rows
+        ]
 
     async def list_disputed(self, *, limit: int, offset: int) -> list[Contract]:
         """Open disputes, oldest first. Only the platform scope sees other tenants' rows."""
@@ -178,22 +233,7 @@ class SQLAlchemyContractRepository(IContractRepository):
             )
             await self._session.flush()  # the versions' composite FK needs the parent first
             for version in contract.versions:
-                self._session.add(
-                    ContractVersionModel(
-                        id=version.id,
-                        contract_id=contract.id,
-                        buyer_tenant_id=contract.buyer_tenant_id,
-                        seller_tenant_id=contract.seller_tenant_id,
-                        version_number=version.version_number,
-                        terms=terms_to_json(version.terms),
-                        created_by_user_id=version.created_by_user_id,
-                        change_reason=version.change_reason,
-                        status=version.status,
-                        approved_by_user_id=version.approved_by_user_id,
-                        created_at=version.created_at,
-                        updated_at=version.updated_at,
-                    )
-                )
+                self._session.add(_version_row(contract, version))
         else:  # parties and initiator are immutable (a trigger enforces it); never written here
             row.state = contract.state.value
             row.current_version = contract.current_version
@@ -201,6 +241,14 @@ class SQLAlchemyContractRepository(IContractRepository):
             row.locked_listing_id = contract.locked_listing_id
             row.locked_at = contract.locked_at
             row.updated_at = contract.updated_at
+            row.proposed_by = contract.proposed_by.value if contract.proposed_by else None
+            pending = contract.pending
+            row.pending_terms = terms_to_json(pending.terms) if pending else None
+            row.pending_by = pending.by.value if pending else None
+            row.pending_reason = pending.reason if pending else None
+            for version in contract.new_versions:
+                self._session.add(_version_row(contract, version))
+            contract.new_versions.clear()
             if contract.state is ContractState.DISPUTED and row.disputed_at is None:
                 row.disputed_at = contract.updated_at  # opens the row to the platform scope
         await self._session.flush()

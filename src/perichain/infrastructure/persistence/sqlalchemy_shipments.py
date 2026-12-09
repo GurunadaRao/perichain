@@ -194,6 +194,7 @@ class SQLAlchemyShipmentRepository(IShipmentRepository):
             notes=row.notes,
             photo_keys=tuple(row.photo_keys),
             recorded_by_user_id=row.recorded_by_user_id,
+            received_grade=row.received_grade,
         )
 
     async def add_proof(self, proof: DeliveryProof) -> None:
@@ -206,6 +207,7 @@ class SQLAlchemyShipmentRepository(IShipmentRepository):
                 notes=proof.notes,
                 photo_keys=list(proof.photo_keys),
                 recorded_by_user_id=proof.recorded_by_user_id,
+                received_grade=proof.received_grade,
             )
         )
         await self._session.flush()

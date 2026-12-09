@@ -270,6 +270,10 @@ class ContractModel(Base, TimestampMixin):
     terms: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
     locked_listing_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    proposed_by: Mapped[str | None] = mapped_column(String(8))
+    pending_terms: Mapped[dict[str, object] | None] = mapped_column(JSON)
+    pending_by: Mapped[str | None] = mapped_column(String(8))
+    pending_reason: Mapped[str | None] = mapped_column(String(256))
 
 
 class ContractVersionModel(Base, TimestampMixin):
@@ -288,6 +292,8 @@ class ContractVersionModel(Base, TimestampMixin):
     change_reason: Mapped[str] = mapped_column(String(256), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="INITIAL")
+    proposed_by: Mapped[str | None] = mapped_column(String(8))
 
 
 class ReservationModel(Base, TimestampMixin):
@@ -384,6 +390,47 @@ class DeliveryProofModel(Base):
     notes: Mapped[str | None] = mapped_column(String(1000))
     photo_keys: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    received_grade: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ContractComplianceModel(Base):
+    """What a delivery was checked against. One row per contract, written once."""
+
+    __tablename__ = "contract_compliance"
+
+    contract_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    buyer_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    seller_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    basis: Mapped[str] = mapped_column(String(16), nullable=False)
+    delay_hours: Mapped[int] = mapped_column(Integer, nullable=False)
+    contracted_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    received_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    contracted_grade: Mapped[str] = mapped_column(String(32), nullable=False)
+    received_grade: Mapped[str | None] = mapped_column(String(32))
+    grade_matches: Mapped[bool | None] = mapped_column(Boolean)
+    temperature_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    gross: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
+    penalty: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
+    amount_due: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ContractSettlementModel(Base):
+    """One party's confirmation that the payment happened. Two rows settle the contract."""
+
+    __tablename__ = "contract_settlements"
+
+    contract_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    party: Mapped[str] = mapped_column(String(8), primary_key=True)
+    buyer_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    seller_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    confirmed_by_user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

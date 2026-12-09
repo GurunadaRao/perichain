@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from perichain.application.shipments.use_cases import ProofView
 from perichain.domain.contracts.aggregate import Contract, Party
+from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.contracts.terms import ContractTerms
 
 
@@ -92,6 +93,34 @@ class ContractTermsResult:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingAmendmentView:
+    terms: ContractTermsResult
+    proposed_by: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ContractVersionView:
+    version_number: int
+    kind: str  # INITIAL, COUNTER or AMENDMENT
+    proposed_by: str | None
+    change_reason: str
+    terms: ContractTermsResult
+    created_at: datetime
+
+
+def awaiting_party(contract: Contract) -> Party | None:
+    """Whose move it is, so a screen can say so. None when nothing waits on a party."""
+    if contract.state is ContractState.DRAFT:
+        return contract.initiated_by
+    if contract.state in (ContractState.OFFERED, ContractState.NEGOTIATING):
+        return Party.BUYER if contract.proposer is Party.SELLER else Party.SELLER
+    if contract.state is ContractState.ACCEPTED and contract.pending is not None:
+        return Party.BUYER if contract.pending.by is Party.SELLER else Party.SELLER
+    return None
+
+
+@dataclass(frozen=True, slots=True)
 class ContractResult:
     """A contract as one party sees it. The counterparty's private ids are left out."""
 
@@ -109,12 +138,24 @@ class ContractResult:
     locked_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    awaiting_party: str | None = None
+    pending_amendment: PendingAmendmentView | None = None
 
     @classmethod
     def from_entity(cls, contract: Contract, viewer_tenant_id: uuid.UUID) -> ContractResult:
         role = contract.party_of(viewer_tenant_id)
         assert role is not None, "callers check participation first"
+        waiting = awaiting_party(contract)
+        pending = contract.pending
         return cls(
+            awaiting_party=waiting.value if waiting else None,
+            pending_amendment=PendingAmendmentView(
+                terms=ContractTermsResult.from_terms(pending.terms),
+                proposed_by=pending.by.value,
+                reason=pending.reason,
+            )
+            if pending
+            else None,
             id=contract.id,
             buyer_tenant_id=contract.buyer_tenant_id,
             seller_tenant_id=contract.seller_tenant_id,

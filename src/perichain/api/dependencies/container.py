@@ -10,14 +10,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.contracts.use_cases import (
     AcceptContractUseCase,
+    ApproveAmendmentUseCase,
     CancelContractUseCase,
+    CloseAmendmentUseCase,
+    ConfirmPaymentUseCase,
+    CounterContractUseCase,
     CreateContractUseCase,
     DisputeContractUseCase,
+    GetComplianceUseCase,
     GetContractUseCase,
     ListContractEventsUseCase,
     ListContractsUseCase,
+    ListContractVersionsUseCase,
     ListDisputesUseCase,
     OfferContractUseCase,
+    ProposeAmendmentUseCase,
     RejectContractUseCase,
     ReleaseLapsedHoldsUseCase,
     ResolveDisputeUseCase,
@@ -119,6 +126,13 @@ class ContractUseCases:
     get: GetContractUseCase
     list: ListContractsUseCase
     events: ListContractEventsUseCase
+    counter: CounterContractUseCase
+    versions: ListContractVersionsUseCase
+    propose_amendment: ProposeAmendmentUseCase
+    approve_amendment: ApproveAmendmentUseCase
+    close_amendment: CloseAmendmentUseCase
+    compliance: GetComplianceUseCase
+    confirm_payment: ConfirmPaymentUseCase
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,13 +305,39 @@ def get_contract_use_cases(
         disputes=ListDisputesUseCase(
             contracts=contracts, events=events, shipments=shipments, store=services.object_store
         ),
-        resolve=ResolveDisputeUseCase(contracts=contracts, events=events, shipments=shipments),
+        resolve=ResolveDisputeUseCase(
+            contracts=contracts,
+            events=events,
+            shipments=shipments,
+            compliance=services.compliance_repository_factory(db_session),
+        ),
         release_lapsed=ReleaseLapsedHoldsUseCase(
             shipments=shipments, contracts=contracts, events=events, inventory=inventory, project=project
         ),
         get=GetContractUseCase(contracts=contracts),
         list=ListContractsUseCase(contracts=contracts),
         events=ListContractEventsUseCase(contracts=contracts, events=events),
+        counter=CounterContractUseCase(
+            profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project
+        ),
+        versions=ListContractVersionsUseCase(contracts=contracts),
+        propose_amendment=ProposeAmendmentUseCase(
+            profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project
+        ),
+        approve_amendment=ApproveAmendmentUseCase(
+            profiles=profiles, contracts=contracts, events=events, inventory=inventory, project=project
+        ),
+        close_amendment=CloseAmendmentUseCase(
+            contracts=contracts, events=events, inventory=inventory, project=project
+        ),
+        compliance=GetComplianceUseCase(
+            contracts=contracts, compliance=services.compliance_repository_factory(db_session)
+        ),
+        confirm_payment=ConfirmPaymentUseCase(
+            contracts=contracts,
+            events=events,
+            settlements=services.settlement_repository_factory(db_session),
+        ),
     )
 
 
@@ -320,6 +360,7 @@ def get_shipment_service(
         profiles=profiles,
         carriers=services.carrier_directory_factory(db_session),
         store=services.object_store,
+        compliance=services.compliance_repository_factory(db_session),
         inspection_window=timedelta(hours=services.settings.INSPECTION_WINDOW_HOURS),
     )
 

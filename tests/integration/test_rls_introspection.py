@@ -102,6 +102,18 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "delivery_proofs_buyer_insert": "INSERT",
         "delivery_proofs_platform_select": "SELECT",
     },
+    # Insert-only, shared by the two parties; the platform reads and writes a compliance
+    # row only for a disputed contract.
+    "contract_compliance": {
+        "contract_compliance_party_select": "SELECT",
+        "contract_compliance_party_insert": "INSERT",
+        "contract_compliance_platform_select": "SELECT",
+        "contract_compliance_platform_insert": "INSERT",
+    },
+    "contract_settlements": {
+        "contract_settlements_party_select": "SELECT",
+        "contract_settlements_own_insert": "INSERT",
+    },
     # A public directory: any tenant reads it; a carrier writes only its own row.
     "carrier_directory": {
         "carrier_directory_select": "SELECT",
@@ -126,6 +138,7 @@ CROSS_TENANT_SELECT = {
     "shipments_platform_select",
     "shipment_events_platform_select",
     "delivery_proofs_platform_select",
+    "contract_compliance_platform_select",
 }
 
 

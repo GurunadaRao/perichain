@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.identity.policy import IdentityPolicy
 from perichain.application.matching.policy import MatchingPolicy
+from perichain.application.ports.completion import IComplianceRepository, ISettlementRepository
 from perichain.application.ports.geocoding import IGeocoder
 from perichain.application.ports.identity import (
     IAuditSink,
@@ -60,6 +61,10 @@ from perichain.infrastructure.persistence.in_memory_repositories import (
 from perichain.infrastructure.persistence.otp_challenge_store import (
     InMemoryOTPChallengeStore,
     RedisOTPChallengeStore,
+)
+from perichain.infrastructure.persistence.sqlalchemy_completion import (
+    SQLAlchemyComplianceRepository,
+    SQLAlchemySettlementRepository,
 )
 from perichain.infrastructure.persistence.sqlalchemy_contract_events import (
     SQLAlchemyContractEventLog,
@@ -115,6 +120,8 @@ class AppServices:
     inventory_factory: Callable[[AsyncSession], IInventoryLockPort]
     directory_factory: Callable[[AsyncSession], IPublicDirectory]
     shipment_repository_factory: Callable[[AsyncSession], IShipmentRepository]
+    compliance_repository_factory: Callable[[AsyncSession], IComplianceRepository]
+    settlement_repository_factory: Callable[[AsyncSession], ISettlementRepository]
     carrier_directory_factory: Callable[[AsyncSession], ICarrierDirectory]
     object_store: IObjectStore
     geocoder: IGeocoder
@@ -208,6 +215,8 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
         matching_policy=MatchingPolicy(),
         security_events=StructlogSecurityEvents(),
         shipment_repository_factory=SQLAlchemyShipmentRepository,
+        compliance_repository_factory=SQLAlchemyComplianceRepository,
+        settlement_repository_factory=SQLAlchemySettlementRepository,
         carrier_directory_factory=SQLAlchemyCarrierDirectory,
         object_store=MinioObjectStore(
             endpoint=cfg.MINIO_ENDPOINT,
@@ -266,6 +275,8 @@ def build_in_memory_services(
         matching_policy=MatchingPolicy(),
         security_events=RecordingSecurityEvents(),
         shipment_repository_factory=SQLAlchemyShipmentRepository,
+        compliance_repository_factory=SQLAlchemyComplianceRepository,
+        settlement_repository_factory=SQLAlchemySettlementRepository,
         carrier_directory_factory=lambda _session: carriers,
         object_store=InMemoryObjectStore(),
         uses_database=False,

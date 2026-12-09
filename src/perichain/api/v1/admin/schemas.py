@@ -48,6 +48,7 @@ class DisputeProofResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     quantity_received_kg: float
+    received_grade: str | None
     condition: str
     accepted: bool
     notes: str | None

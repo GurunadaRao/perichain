@@ -34,6 +34,8 @@ TABLES = {
     "shipment_events",
     "delivery_proofs",
     "carrier_directory",
+    "contract_compliance",
+    "contract_settlements",
 }
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -60,8 +61,21 @@ class SQLAlchemyInventoryLock(IInventoryLockPort):
                 f"This contract is for {product_category}, but the listing holds {listed}.",
                 details=[{"field": "listing_id", "issue": "Wrong product category."}],
             )
+        # Free this contract's own hold first, so holding again never counts it twice.
+        await self._session.execute(
+            update(ReservationModel)
+            .where(ReservationModel.contract_id == contract_id, ReservationModel.status == "ACTIVE")
+            .values(status="RELEASED", updated_at=func.now())
+        )
         await reconcile_reserved(self._session)
-        inserted = await self._session.execute(
+        free = (
+            await self._session.execute(
+                select(ListingModel.available_kg - ListingModel.reserved_kg).where(ListingModel.id == listing_id)
+            )
+        ).scalar_one()
+        if free < Decimal(str(quantity_kg)):
+            raise InsufficientStockException()  # the request's transaction rolls back
+        await self._session.execute(
             pg_insert(ReservationModel)
             .values(
                 id=uuid.uuid4(),
@@ -74,22 +88,47 @@ class SQLAlchemyInventoryLock(IInventoryLockPort):
                 created_at=func.now(),
                 updated_at=func.now(),
             )
-            .on_conflict_do_nothing(index_elements=["contract_id"])
-            .returning(ReservationModel.id)
-        )
-        if inserted.scalar_one_or_none() is not None:  # first reservation for this contract only
-            held = await self._session.execute(
-                update(ListingModel)
-                .where(
-                    ListingModel.id == listing_id,
-                    ListingModel.available_kg - ListingModel.reserved_kg >= quantity_kg,
-                )
-                .values(reserved_kg=ListingModel.reserved_kg + quantity_kg, updated_at=func.now())
-                .returning(ListingModel.id)
+            .on_conflict_do_update(
+                index_elements=["contract_id"],
+                set_={
+                    "listing_id": listing_id,
+                    "quantity_kg": quantity_kg,
+                    "status": "ACTIVE",
+                    "updated_at": func.now(),
+                },
             )
-            if held.scalar_one_or_none() is None:
-                raise InsufficientStockException()  # the request's transaction rolls back
+        )
+        await reconcile_reserved(self._session)
         return Reservation(contract_id=contract_id, listing_id=listing_id, quantity_kg=quantity_kg)
+
+    async def resize(self, *, contract_id: uuid.UUID, quantity_kg: float) -> None:
+        wanted = Decimal(str(quantity_kg))
+        row = (
+            await self._session.execute(
+                select(ReservationModel).where(
+                    ReservationModel.contract_id == contract_id, ReservationModel.status == "ACTIVE"
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None or row.quantity_kg == wanted:
+            return
+        await reconcile_reserved(self._session)
+        # Column reads, not the ORM object: the reconcile above is a bulk UPDATE the identity map misses.
+        free = (
+            await self._session.execute(
+                select(ListingModel.available_kg - ListingModel.reserved_kg).where(
+                    ListingModel.id == row.listing_id
+                )
+            )
+        ).scalar_one()
+        if free + row.quantity_kg < wanted:
+            raise InsufficientStockException()
+        await self._session.execute(
+            update(ReservationModel)
+            .where(ReservationModel.contract_id == contract_id, ReservationModel.status == "ACTIVE")
+            .values(quantity_kg=wanted, updated_at=func.now())
+        )
+        await reconcile_reserved(self._session)
 
     async def consume(self, *, contract_id: uuid.UUID) -> None:
         # ponytail: a consumed reservation is stored as RELEASED; the SHIPPED event is the record.

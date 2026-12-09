@@ -11,6 +11,7 @@ from perichain.domain.contracts.aggregate import Contract
 from perichain.domain.contracts.events import ContractEvent, EventHead
 from perichain.domain.contracts.network_post import NetworkPost
 from perichain.domain.contracts.state_machine import ContractState
+from perichain.domain.contracts.terms import ContractVersion
 from perichain.domain.identity.models import Tenant, User
 from perichain.domain.identity.registration import RegistrationApplication
 from perichain.domain.identity.value_objects import EmailAddress, PhoneNumber
@@ -133,6 +134,10 @@ class IContractReader(Protocol):
         ...
 
     async def list_disputed(self, *, limit: int, offset: int) -> list[Contract]: ...
+
+    async def list_versions(self, contract_id: uuid.UUID) -> list[ContractVersion]:
+        """Every version of one contract, oldest first."""
+        ...
 
 
 class IContractRepository(IContractReader, IContractWriter, Protocol):

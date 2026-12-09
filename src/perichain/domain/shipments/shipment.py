@@ -270,3 +270,4 @@ class DeliveryProof:
     notes: str | None
     photo_keys: tuple[str, ...]
     recorded_by_user_id: uuid.UUID
+    received_grade: str | None = None

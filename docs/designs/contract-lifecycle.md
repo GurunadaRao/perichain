@@ -35,10 +35,9 @@ When a seller opens its listings, any of its offered or accepted contracts that
 still hold stock past the window are cancelled this way. There is no scheduled
 worker, so a seller who never looks keeps the hold.
 
-## Not built, needs your decision
+## Built: negotiation, amendments, compliance, settlement (migration 0010)
 
-1. **Amendments.** May terms change after acceptance? A quantity change has to
-   re-reserve stock.
+See [contract-completion.md](contract-completion.md).
 
 ## Suspension (migration 0008)
 

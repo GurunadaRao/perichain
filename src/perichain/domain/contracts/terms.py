@@ -130,3 +130,5 @@ class ContractVersion(BaseEntity):
     change_reason: str = "Initial draft"
     status: str = "PENDING"
     approved_by_user_id: uuid.UUID | None = None
+    kind: str = "INITIAL"  # INITIAL, COUNTER or AMENDMENT
+    proposed_by: str | None = None  # BUYER or SELLER; None on versions written before counters

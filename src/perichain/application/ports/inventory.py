@@ -31,8 +31,14 @@ class IInventoryLockPort(Protocol):
         quantity_kg: float,
         product_category: str | None,
     ) -> Reservation:
-        """Create the reservation once; ``INSUFFICIENT_STOCK`` (409) if the listing is short,
-        invariant violation if it lists a different product."""
+        """Hold the quantity for the contract. A released hold is taken up again, on this
+        listing or another; calling twice holds once. ``INSUFFICIENT_STOCK`` (409) if the
+        listing is short, invariant violation if it lists a different product."""
+        ...
+
+    async def resize(self, *, contract_id: uuid.UUID, quantity_kg: float) -> None:
+        """Change an active hold to a new quantity on its own listing (seller's session).
+        Does nothing when no hold is active; ``INSUFFICIENT_STOCK`` if the listing is short."""
         ...
 
     async def consume(self, *, contract_id: uuid.UUID) -> None:

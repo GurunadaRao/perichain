@@ -213,6 +213,7 @@ async def record_proof(
         _actor(claims),
         shipment_id,
         quantity_received_kg=payload.quantity_received_kg,
+        received_grade=payload.received_grade,
         condition=payload.condition,
         accepted=payload.accepted,
         notes=payload.notes,

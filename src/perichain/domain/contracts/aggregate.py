@@ -17,6 +17,19 @@ class Party(str, Enum):
     SELLER = "SELLER"
 
 
+#: Versions allowed during negotiation; after the last one the only moves are accept or reject.
+MAX_NEGOTIATION_VERSIONS = 5
+
+
+@dataclass(frozen=True)
+class PendingAmendment:
+    """New terms one party proposed after acceptance, waiting for the other to approve."""
+
+    terms: ContractTerms
+    by: Party
+    reason: str
+
+
 @dataclass(kw_only=True)
 class Contract(BaseEntity):
     """A supply contract between two businesses (tenants).
@@ -43,6 +56,11 @@ class Contract(BaseEntity):
     versions: list[ContractVersion] = field(default_factory=list)
     locked_listing_id: uuid.UUID | None = None
     locked_at: datetime | None = None
+    #: Who sent the latest version; None means the initiator (no counter yet).
+    proposed_by: Party | None = None
+    pending: PendingAmendment | None = None
+    #: Versions made since the contract was loaded, for the repository to insert.
+    new_versions: list[ContractVersion] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.buyer_tenant_id == self.seller_tenant_id:
@@ -162,13 +180,58 @@ class Contract(BaseEntity):
                 details=[{"field": "actor", "issue": "Actor did not initiate the contract."}],
             )
 
+    @property
+    def proposer(self) -> Party:
+        """The party whose version is on the table; only the other one may answer it."""
+        return self.proposed_by or self.initiated_by
+
     def _require_counterparty(self, tenant_id: uuid.UUID) -> None:
-        if self._party(tenant_id) is self.initiated_by:
+        if self._party(tenant_id) is self.proposer:
             raise InvariantViolationException(
                 "Only the other party can respond to this offer.",
                 code="NOT_CONTRACT_COUNTERPARTY",
-                details=[{"field": "actor", "issue": "Actor initiated the contract."}],
+                details=[{"field": "actor", "issue": "Actor sent the latest version."}],
             )
+
+    def _require_open_offer(self) -> None:
+        if self.state not in (ContractState.OFFERED, ContractState.NEGOTIATING):
+            raise InvariantViolationException(
+                f"Contract must be OFFERED or NEGOTIATING (current state: {self.state.value}).",
+                code="CONTRACT_NOT_OFFERED",  # the code clients already know
+                details=[{"field": "state", "issue": "Contract has no open offer."}],
+            )
+
+    def _require_revision(self, terms: ContractTerms) -> None:
+        """A counter or amendment may change the deal, not what it is about."""
+        old = self.active_terms
+        if terms.product_category != old.product_category:
+            raise InvariantViolationException(
+                "The product cannot change.",
+                details=[{"field": "product_category", "issue": "Must stay the same."}],
+            )
+        if terms.price_per_kg.currency != old.price_per_kg.currency:
+            raise InvariantViolationException(
+                "The currency cannot change.",
+                details=[{"field": "currency", "issue": "Must stay the same."}],
+            )
+        if terms == old:
+            raise InvariantViolationException("Change at least one term.")
+
+    def _new_version(self, terms: ContractTerms, *, kind: str, by: Party, user_id: uuid.UUID, why: str) -> None:
+        self.current_version += 1
+        self.active_terms = terms
+        self.new_versions.append(
+            ContractVersion(
+                contract_id=self.id,
+                version_number=self.current_version,
+                terms=terms,
+                created_by_user_id=user_id,
+                change_reason=why[:256] or kind.title(),
+                status="ACTIVE",
+                kind=kind,
+                proposed_by=by.value,
+            )
+        )
 
     def _require_party(self, tenant_id: uuid.UUID, party: Party) -> None:
         if self._party(tenant_id) is not party:
@@ -213,7 +276,7 @@ class Contract(BaseEntity):
     ) -> ContractEvent:
         """The other party signs. A seller accepting a buyer's offer names the listing to reserve."""
         self._require_counterparty(actor_tenant_id)
-        self._require_state(ContractState.OFFERED)
+        self._require_open_offer()
         if listing_id is not None:
             self._lock(listing_id)
         return self.transition_to(
@@ -228,7 +291,7 @@ class Contract(BaseEntity):
         self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead, reason: str | None = None
     ) -> ContractEvent:
         self._require_counterparty(actor_tenant_id)
-        self._require_state(ContractState.OFFERED)
+        self._require_open_offer()
         return self.transition_to(
             ContractState.CANCELLED,
             action="REJECTED",
@@ -247,6 +310,7 @@ class Contract(BaseEntity):
             raise InvariantViolationException("A disputed contract is closed by the platform.")
         # Both parties see the action: EXPIRED says the stock hold ended because the window passed.
         lapsed = self.locked_listing_id is not None and self.is_expired()
+        self.pending = None
         return self.transition_to(
             ContractState.CANCELLED,
             action="EXPIRED" if lapsed else "CANCELLED",
@@ -260,6 +324,7 @@ class Contract(BaseEntity):
         """The seller hands the goods over. No cancelling after this."""
         self._require_party(actor_tenant_id, Party.SELLER)
         self._require_state(ContractState.ACCEPTED)
+        self.pending = None  # goods are moving: the terms are frozen
         return self.transition_to(
             ContractState.IN_TRANSIT,
             action="SHIPPED",
@@ -332,6 +397,152 @@ class Contract(BaseEntity):
             actor_user_id=actor_user_id,
             head=head,
             reason=note,
+        )
+
+    # ------------------------------------------------------------------
+    # Negotiation: the party who did not send the latest version may answer with new terms
+    # ------------------------------------------------------------------
+    def counter(
+        self,
+        terms: ContractTerms,
+        *,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
+        note: str | None = None,
+        listing_id: uuid.UUID | None = None,
+    ) -> ContractEvent:
+        """A seller's counter holds stock for the new terms (it names the listing); a buyer's
+        counter drops any hold, which the use case releases."""
+        self._require_counterparty(actor_tenant_id)
+        self._require_open_offer()
+        if self.current_version >= MAX_NEGOTIATION_VERSIONS:
+            raise InvariantViolationException(
+                f"Negotiation is limited to {MAX_NEGOTIATION_VERSIONS} versions: accept or reject.",
+                code="NEGOTIATION_LIMIT",
+            )
+        self._require_revision(terms)
+        party = self._party(actor_tenant_id)
+        if party is Party.SELLER:
+            if listing_id is not None:
+                self._lock(listing_id)
+        else:
+            self.locked_listing_id = None
+            self.locked_at = None
+        self._new_version(terms, kind="COUNTER", by=party, user_id=actor_user_id, why=note or "")
+        self.proposed_by = party
+        return self.transition_to(
+            ContractState.NEGOTIATING,
+            action="COUNTERED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            reason=note,
+        )
+
+    # ------------------------------------------------------------------
+    # Amendments: after acceptance, before pickup, both parties must agree
+    # ------------------------------------------------------------------
+    def propose_amendment(
+        self,
+        terms: ContractTerms,
+        *,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
+        reason: str,
+    ) -> ContractEvent:
+        party = self._party(actor_tenant_id)
+        self._require_state(ContractState.ACCEPTED)
+        if self.pending is not None:
+            raise InvariantViolationException(
+                "An amendment is already waiting for an answer.", code="AMENDMENT_PENDING"
+            )
+        if not reason.strip():
+            raise InvariantViolationException("Say why the terms should change.")
+        self._require_revision(terms)
+        self.pending = PendingAmendment(terms=terms, by=party, reason=reason.strip()[:256])
+        self.updated_at = datetime.now(UTC)
+        return self._event(
+            "AMENDMENT_PROPOSED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            previous=None,
+            reason=self.pending.reason,
+        )
+
+    def _require_pending(self) -> PendingAmendment:
+        self._require_state(ContractState.ACCEPTED)
+        if self.pending is None:
+            raise InvariantViolationException("No amendment is waiting.", code="NO_AMENDMENT")
+        return self.pending
+
+    def approve_amendment(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead
+    ) -> ContractEvent:
+        party = self._party(actor_tenant_id)
+        pending = self._require_pending()
+        if party is pending.by:
+            raise InvariantViolationException(
+                "The other party must approve your amendment.", code="NOT_CONTRACT_COUNTERPARTY"
+            )
+        self._new_version(
+            pending.terms, kind="AMENDMENT", by=pending.by, user_id=actor_user_id, why=pending.reason
+        )
+        self.pending = None
+        self.updated_at = datetime.now(UTC)
+        return self._event(
+            "AMENDED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            previous=None,
+        )
+
+    def close_amendment(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead
+    ) -> ContractEvent:
+        """The other party declines, or the proposer withdraws."""
+        party = self._party(actor_tenant_id)
+        pending = self._require_pending()
+        self.pending = None
+        self.updated_at = datetime.now(UTC)
+        return self._event(
+            "AMENDMENT_WITHDRAWN" if party is pending.by else "AMENDMENT_DECLINED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            previous=None,
+        )
+
+    # ------------------------------------------------------------------
+    # Settlement: both parties confirm the payment happened outside the platform
+    # ------------------------------------------------------------------
+    def confirm_payment(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead
+    ) -> ContractEvent:
+        """The seller records payment received, the buyer payment sent."""
+        party = self._party(actor_tenant_id)
+        self._require_state(ContractState.FULFILLED)
+        return self._event(
+            "PAYMENT_RECEIVED" if party is Party.SELLER else "PAYMENT_SENT",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
+            previous=None,
+        )
+
+    def settle(
+        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead
+    ) -> ContractEvent:
+        self._party(actor_tenant_id)
+        return self.transition_to(
+            ContractState.SETTLED,
+            action="SETTLED",
+            actor_tenant_id=actor_tenant_id,
+            actor_user_id=actor_user_id,
+            head=head,
         )
 
     # ------------------------------------------------------------------

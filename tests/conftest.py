@@ -106,6 +106,14 @@ async def db_env():
         exists = await admin.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", TEST_DATABASE)
         if not exists:
             await admin.execute(f'CREATE DATABASE "{TEST_DATABASE}"')
+        else:
+            # A connection left by an earlier or parallel run holds locks that
+            # deadlock the table drops below; evict it first.
+            await admin.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = $1 AND pid <> pg_backend_pid()",
+                TEST_DATABASE,
+            )
     finally:
         await admin.close()
 

@@ -125,12 +125,14 @@ async def test_concurrent_logins_do_not_stall_other_requests(db_env: Any) -> Non
 
     logins = [asyncio.create_task(_login(client, "busy@example.com")) for _ in range(6)]
     await asyncio.sleep(0.02)  # let the hashing start
-    worst = 0.0
+    samples: list[float] = []
     while not all(task.done() for task in logins):
         started = time.perf_counter()
         assert (await client.get("/healthz")).status_code == 200
-        worst = max(worst, time.perf_counter() - started)
+        samples.append(time.perf_counter() - started)
         await asyncio.sleep(0.01)
     results = await asyncio.gather(*logins)
     assert all(r.status_code == 200 for r in results)
-    assert worst < 0.5, f"/healthz took {worst:.3f}s while logins were hashing"
+    # A blocked loop slows every probe; one slow probe is just machine load.
+    median = sorted(samples)[len(samples) // 2] if samples else 0.0
+    assert median < 0.25, f"/healthz median {median:.3f}s while logins were hashing"

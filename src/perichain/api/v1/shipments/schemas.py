@@ -60,6 +60,9 @@ class ProofRequest(BaseModel):
     quantity_received_kg: float = Field(ge=0, le=100_000_000, allow_inf_nan=False)
     condition: str = Field(min_length=1, max_length=200)
     accepted: bool
+    received_grade: str | None = Field(
+        default=None, min_length=1, max_length=32, description="The grade you found, compared with the contract's"
+    )
     notes: str | None = Field(default=None, max_length=1000)
     photo_keys: list[str] = Field(default_factory=list, max_length=5)
 
@@ -68,6 +71,7 @@ class ProofResponse(BaseModel):
     model_config = FROM_DTO
 
     quantity_received_kg: float
+    received_grade: str | None
     condition: str
     accepted: bool
     notes: str | None
