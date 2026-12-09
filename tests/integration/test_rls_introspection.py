@@ -114,6 +114,12 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "contract_settlements_party_select": "SELECT",
         "contract_settlements_own_insert": "INSERT",
     },
+    # One read marker per tenant, visible to that tenant only.
+    "notification_cursors": {
+        "notification_cursors_own_select": "SELECT",
+        "notification_cursors_own_insert": "INSERT",
+        "notification_cursors_own_update": "UPDATE",
+    },
     # A public directory: any tenant reads it; a carrier writes only its own row.
     "carrier_directory": {
         "carrier_directory_select": "SELECT",

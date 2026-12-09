@@ -21,6 +21,7 @@ from perichain.application.ports.identity import (
 )
 from perichain.application.ports.inventory import IInventoryLockPort
 from perichain.application.ports.matching import ICounterpartySearchPort
+from perichain.application.ports.notifications import INotificationRepository
 from perichain.application.ports.rate_limiting import IRateLimiter
 from perichain.application.ports.repositories import (
     IBusinessProfileRepository,
@@ -71,6 +72,9 @@ from perichain.infrastructure.persistence.sqlalchemy_contract_events import (
 )
 from perichain.infrastructure.persistence.sqlalchemy_contracts import SQLAlchemyContractRepository
 from perichain.infrastructure.persistence.sqlalchemy_inventory import SQLAlchemyInventoryLock
+from perichain.infrastructure.persistence.sqlalchemy_notifications import (
+    SQLAlchemyNotificationRepository,
+)
 from perichain.infrastructure.persistence.sqlalchemy_repositories import (
     SQLAlchemyBusinessProfileRepository,
     SQLAlchemyListingRepository,
@@ -122,6 +126,7 @@ class AppServices:
     shipment_repository_factory: Callable[[AsyncSession], IShipmentRepository]
     compliance_repository_factory: Callable[[AsyncSession], IComplianceRepository]
     settlement_repository_factory: Callable[[AsyncSession], ISettlementRepository]
+    notification_repository_factory: Callable[[AsyncSession], INotificationRepository]
     carrier_directory_factory: Callable[[AsyncSession], ICarrierDirectory]
     object_store: IObjectStore
     geocoder: IGeocoder
@@ -217,6 +222,7 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
         shipment_repository_factory=SQLAlchemyShipmentRepository,
         compliance_repository_factory=SQLAlchemyComplianceRepository,
         settlement_repository_factory=SQLAlchemySettlementRepository,
+        notification_repository_factory=SQLAlchemyNotificationRepository,
         carrier_directory_factory=SQLAlchemyCarrierDirectory,
         object_store=MinioObjectStore(
             endpoint=cfg.MINIO_ENDPOINT,
@@ -277,6 +283,7 @@ def build_in_memory_services(
         shipment_repository_factory=SQLAlchemyShipmentRepository,
         compliance_repository_factory=SQLAlchemyComplianceRepository,
         settlement_repository_factory=SQLAlchemySettlementRepository,
+        notification_repository_factory=SQLAlchemyNotificationRepository,
         carrier_directory_factory=lambda _session: carriers,
         object_store=InMemoryObjectStore(),
         uses_database=False,

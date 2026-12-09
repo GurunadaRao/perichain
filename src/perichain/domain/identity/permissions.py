@@ -24,6 +24,7 @@ class Permission(str, Enum):
     LISTINGS_MANAGE = "LISTINGS_MANAGE"  # own stock
     SHIPMENTS_READ = "SHIPMENTS_READ"
     SHIPMENTS_WRITE = "SHIPMENTS_WRITE"
+    NOTIFICATIONS_MANAGE = "NOTIFICATIONS_MANAGE"  # own inbox: read it, mark it read
     REGISTRATION_REVIEW = "REGISTRATION_REVIEW"  # PLATFORM_ADMIN only (holds every permission)
     DISPUTE_RESOLVE = "DISPUTE_RESOLVE"  # PLATFORM_ADMIN only
 
@@ -46,6 +47,7 @@ _TENANT_MEMBER_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.LISTINGS_MANAGE,
         Permission.SHIPMENTS_READ,
         Permission.SHIPMENTS_WRITE,
+        Permission.NOTIFICATIONS_MANAGE,
     }
 )
 

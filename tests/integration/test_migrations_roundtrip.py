@@ -36,6 +36,7 @@ TABLES = {
     "carrier_directory",
     "contract_compliance",
     "contract_settlements",
+    "notification_cursors",
 }
 
 

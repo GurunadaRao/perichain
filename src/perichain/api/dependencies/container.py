@@ -55,6 +55,7 @@ from perichain.application.identity.registration_review import (
 )
 from perichain.application.identity.users import ListTenantUsersUseCase
 from perichain.application.matching.use_case import MatchDemandUseCase
+from perichain.application.notifications.service import NotificationService
 from perichain.application.registry.use_cases import (
     GetProfileUseCase,
     ListListingsUseCase,
@@ -361,6 +362,16 @@ def get_shipment_service(
         carriers=services.carrier_directory_factory(db_session),
         store=services.object_store,
         compliance=services.compliance_repository_factory(db_session),
+        inspection_window=timedelta(hours=services.settings.INSPECTION_WINDOW_HOURS),
+    )
+
+
+def get_notification_service(
+    session: AsyncSession | None = Depends(get_request_db_session),
+    services: AppServices = Depends(get_services),
+) -> NotificationService:
+    return NotificationService(
+        notifications=services.notification_repository_factory(cast(AsyncSession, session)),
         inspection_window=timedelta(hours=services.settings.INSPECTION_WINDOW_HOURS),
     )
 
