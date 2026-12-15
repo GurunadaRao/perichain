@@ -70,6 +70,8 @@ Migration 0011:
 
 ## Decision: email is Phase 6b
 
+Designed in [notifications-email-worker.md](notifications-email-worker.md).
+
 The SRS marks email as SHOULD: queued, with exponential retry and a dead-letter list.
 That needs an outbox table and a background worker, and the project has no worker yet.
 A worker would also fix the known gaps that are only checked on read today (the

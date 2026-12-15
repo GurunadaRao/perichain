@@ -61,6 +61,7 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
     # Shared by two tenants: visible to either party. Versions and events are insert-only
     # (no UPDATE or DELETE policy may ever appear); a buyer may only release a reservation.
     "contracts": {
+        "contracts_worker_select": "SELECT",
         "contracts_participant_select": "SELECT",
         "contracts_participant_update": "UPDATE",
         "contracts_insert": "INSERT",
@@ -72,6 +73,7 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "contract_versions_insert": "INSERT",
     },
     "contract_events": {
+        "contract_events_worker_select": "SELECT",
         "contract_events_participant_select": "SELECT",
         "contract_events_insert": "INSERT",
         "contract_events_platform_select": "SELECT",
@@ -85,6 +87,7 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
     },
     # Shared by buyer, seller and carrier. Events and proofs are insert-only.
     "shipments": {
+        "shipments_worker_select": "SELECT",
         "shipments_member_select": "SELECT",
         "shipments_member_update": "UPDATE",
         "shipments_seller_insert": "INSERT",
@@ -92,6 +95,7 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "shipments_platform_update": "UPDATE",
     },
     "shipment_events": {
+        "shipment_events_worker_select": "SELECT",
         "shipment_events_member_select": "SELECT",
         "shipment_events_insert": "INSERT",
         "shipment_events_platform_select": "SELECT",
@@ -120,6 +124,20 @@ EXPECTED_POLICIES: dict[str, dict[str, str]] = {
         "notification_cursors_own_insert": "INSERT",
         "notification_cursors_own_update": "UPDATE",
     },
+    # The worker's own tables; the admin reads them and requeues dead email.
+    "email_outbox": {
+        "email_outbox_worker_select": "SELECT",
+        "email_outbox_worker_insert": "INSERT",
+        "email_outbox_worker_update": "UPDATE",
+        "email_outbox_platform_select": "SELECT",
+        "email_outbox_platform_update": "UPDATE",
+    },
+    "worker_state": {
+        "worker_state_worker_select": "SELECT",
+        "worker_state_worker_insert": "INSERT",
+        "worker_state_worker_update": "UPDATE",
+        "worker_state_platform_select": "SELECT",
+    },
     # A public directory: any tenant reads it; a carrier writes only its own row.
     "carrier_directory": {
         "carrier_directory_select": "SELECT",
@@ -145,6 +163,11 @@ CROSS_TENANT_SELECT = {
     "shipment_events_platform_select",
     "delivery_proofs_platform_select",
     "contract_compliance_platform_select",
+    # Read-only, and only for the worker process (0012).
+    "contracts_worker_select",
+    "contract_events_worker_select",
+    "shipments_worker_select",
+    "shipment_events_worker_select",
 }
 
 

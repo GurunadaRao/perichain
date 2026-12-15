@@ -37,6 +37,8 @@ TABLES = {
     "contract_compliance",
     "contract_settlements",
     "notification_cursors",
+    "email_outbox",
+    "worker_state",
 }
 
 

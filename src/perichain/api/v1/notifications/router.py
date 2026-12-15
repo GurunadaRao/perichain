@@ -7,6 +7,7 @@ from perichain.api.dependencies.container import get_notification_service
 from perichain.api.v1.notifications.schemas import (
     NotificationResponse,
     PendingResponse,
+    PreferencesBody,
     UnreadCountResponse,
 )
 from perichain.api.v1.shipments.settle import settle_lapsed_deliveries
@@ -54,3 +55,19 @@ async def pending(
 ) -> list[PendingResponse]:
     """What waits on you now. An item disappears once you act on it."""
     return [PendingResponse.model_validate(item) for item in await service.pending(claims.tenant_id)]
+
+
+@router.get("/preferences", response_model=PreferencesBody)
+async def get_preferences(
+    claims: AccessTokenClaims = _CLAIMS, service: NotificationService = _SERVICE
+) -> PreferencesBody:
+    return PreferencesBody(email=await service.email_enabled(claims.tenant_id))
+
+
+@router.put("/preferences", response_model=PreferencesBody)
+async def put_preferences(
+    payload: PreferencesBody, claims: AccessTokenClaims = _CLAIMS, service: NotificationService = _SERVICE
+) -> PreferencesBody:
+    """Turning email off leaves the in-app centre as it is."""
+    await service.set_email_enabled(claims.tenant_id, payload.email)
+    return payload

@@ -78,6 +78,15 @@ services:
       postgres:
         condition: service_healthy
 
+  worker:
+    profiles: ["app"]
+    image: perichain-api:dev
+    command: ["python", "-m", "perichain.cli", "run-worker"]
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   api:
     profiles: ["app"]
     image: perichain-api:dev

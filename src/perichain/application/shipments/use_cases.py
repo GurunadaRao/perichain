@@ -525,11 +525,15 @@ class ShipmentService:
         return _view(shipment, actor.tenant_id, proof)
 
     # -- inspection window ---------------------------------------------------
-    async def close_lapsed(self, actor: Actor) -> None:
+    async def close_lapsed(
+        self, actor: Actor, *, contract_id: uuid.UUID | None = None, source: str | None = None
+    ) -> None:
         """Accepts deliveries the buyer left unanswered. Runs when the buyer or seller looks,
-        so no scheduled worker is needed."""
+        and from the worker, one contract at a time and as the buyer."""
         cutoff = datetime.now(UTC) - self._window
         for due in await self._shipments.list_delivered_before(cutoff):
+            if contract_id is not None and due.contract_id != contract_id:
+                continue
             contract = await self._contracts.get_for_update_participant(due.contract_id)
             shipment = await self._shipments.get(due.id, lock=True)
             if (
@@ -544,6 +548,7 @@ class ShipmentService:
                     actor_tenant_id=actor.tenant_id,
                     actor_user_id=actor.user_id,
                     head=await self._contract_events.head(contract.id),
+                    source=source,
                 )
             )
             await self._contracts.save(contract)

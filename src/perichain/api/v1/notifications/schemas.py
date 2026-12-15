@@ -21,6 +21,12 @@ class NotificationResponse(BaseModel):
     unread: bool
 
 
+class PreferencesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: bool = Field(description="Send an email when something waits on you")
+
+
 class UnreadCountResponse(BaseModel):
     unread: int
 

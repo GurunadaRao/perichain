@@ -677,11 +677,18 @@ class ListContractVersionsUseCase:
 class ReleaseLapsedHoldsUseCase(_ShipmentAwareUseCase):
     """Seller's session: cancel contracts still holding stock after their delivery window.
 
-    Runs when the seller opens its listings, so no scheduled worker is needed. Goods
-    already shipped are not touched.
+    Runs when the seller opens its listings, and from the worker. Goods already shipped
+    are not touched.
     """
 
-    async def execute(self, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID) -> None:
+    async def execute(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        contract_id: uuid.UUID | None = None,
+        source: str | None = None,
+    ) -> None:
         def settled(contract: Contract, _party: Party) -> bool:
             holding = contract.state in (ContractState.OFFERED, ContractState.NEGOTIATING, ContractState.ACCEPTED)
             return not (holding and contract.is_expired())
@@ -692,9 +699,12 @@ class ReleaseLapsedHoldsUseCase(_ShipmentAwareUseCase):
                 actor_user_id=actor_user_id,
                 head=await self._events.head(contract.id),
                 reason="Delivery window passed",
+                source=source,
             )
 
         for held in await self._contracts.list_held_by_seller():
+            if contract_id is not None and held.id != contract_id:
+                continue
             if not settled(held, Party.SELLER):  # _run re-checks under the row lock
                 await self._run(
                     tenant_id=tenant_id,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from perichain.api.dependencies.auth import require_permissions
 from perichain.api.dependencies.container import (
@@ -12,24 +12,30 @@ from perichain.api.dependencies.container import (
     get_contract_use_cases,
     get_identity_use_cases,
     get_registry_use_cases,
+    get_worker_store,
 )
 from perichain.api.v1.admin.schemas import (
     BusinessStatusResponse,
+    DeadEmailResponse,
     DisputeResponse,
     RegistrationReviewListResponse,
     RegistrationReviewResponse,
     RejectRequest,
     ResolveDisputeRequest,
     ResolveDisputeResponse,
+    WorkerStatusResponse,
 )
 from perichain.application.ports.identity import AccessTokenClaims
+from perichain.domain.common.exceptions import EntityNotFoundException
 from perichain.domain.contracts.state_machine import ContractState
 from perichain.domain.identity.permissions import Permission
+from perichain.infrastructure.persistence.sqlalchemy_worker import SQLAlchemyWorkerStore
 
 router = APIRouter(prefix="/admin", tags=["Platform administration"])
 
 _REVIEW = Depends(require_permissions(Permission.REGISTRATION_REVIEW))
 _DISPUTES = Depends(require_permissions(Permission.DISPUTE_RESOLVE))
+_WORKER = Depends(require_permissions(Permission.WORKER_MANAGE))
 
 
 @router.get("/registrations", response_model=RegistrationReviewListResponse)
@@ -124,3 +130,39 @@ async def reinstate_business(
         tenant_id=tenant_id, admin_id=admin.subject, suspend=False, reason=payload.reason
     )
     return BusinessStatusResponse(tenant_id=tenant_id, status=profile.status.value)
+
+
+@router.get("/worker", response_model=WorkerStatusResponse)
+async def worker_status(
+    _admin: AccessTokenClaims = _WORKER,
+    store: SQLAlchemyWorkerStore = Depends(get_worker_store),
+) -> WorkerStatusResponse:
+    """When the worker last ran, what it did, and the email backlog. An old heartbeat is the alert."""
+    beat = await store.heartbeat()
+    return WorkerStatusResponse(
+        heartbeat_age_seconds=beat[0] if beat else None,
+        last_tick=beat[1] if beat else {},
+        outbox=await store.outbox_counts(),
+    )
+
+
+@router.get("/notifications/dead", response_model=list[DeadEmailResponse])
+async def dead_emails(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    _admin: AccessTokenClaims = _WORKER,
+    store: SQLAlchemyWorkerStore = Depends(get_worker_store),
+) -> list[DeadEmailResponse]:
+    """Emails that failed every retry."""
+    return [DeadEmailResponse.model_validate(dict(r)) for r in await store.dead_emails(limit=limit, offset=offset)]
+
+
+@router.post("/notifications/dead/{email_id}/requeue", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+async def requeue_email(
+    email_id: uuid.UUID,
+    _admin: AccessTokenClaims = _WORKER,
+    store: SQLAlchemyWorkerStore = Depends(get_worker_store),
+) -> Response:
+    if not await store.requeue(email_id):
+        raise EntityNotFoundException("Dead email", str(email_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

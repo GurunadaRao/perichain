@@ -17,7 +17,6 @@ _FEED_TEXT = {
     ("CONTRACT", "REJECTED"): "rejected the offer",
     ("CONTRACT", "CANCELLED"): "cancelled the contract",
     ("CONTRACT", "EXPIRED"): "cancelled the contract after its delivery window closed",
-    ("CONTRACT", "AUTO_ACCEPTED"): "did not respond in time, so the delivery was accepted",
     ("CONTRACT", "DISPUTED"): "raised a dispute",
     ("CONTRACT", "RESOLVED"): "resolved the dispute",
     ("CONTRACT", "AMENDMENT_PROPOSED"): "proposed an amendment",
@@ -72,8 +71,16 @@ class PendingView:
     deadline: datetime | None
 
 
-def _notification(row: FeedRow) -> NotificationView:
+def describe(row: FeedRow) -> str:
+    """One line saying what happened. Shared by the in-app feed and the emails."""
+    if (row.source, row.action) == ("CONTRACT", "AUTO_ACCEPTED"):
+        # Its actor is whoever ran the settlement, so the line names nobody.
+        return "The inspection window closed, so the delivery was accepted"
     who = row.actor_name or _ROLE_LABEL.get(row.actor_role, "The other party")
+    return f"{who} {_FEED_TEXT.get((row.source, row.action), row.action.lower())}"
+
+
+def _notification(row: FeedRow) -> NotificationView:
     return NotificationView(
         id=row.id,
         kind=row.source,
@@ -82,7 +89,7 @@ def _notification(row: FeedRow) -> NotificationView:
         shipment_id=row.shipment_id,
         actor_role=row.actor_role,
         actor_name=row.actor_name,
-        text=f"{who} {_FEED_TEXT.get((row.source, row.action), row.action.lower())}",
+        text=describe(row),
         occurred_at=row.occurred_at,
         unread=row.unread,
     )
@@ -115,6 +122,12 @@ class NotificationService:
 
     async def mark_read(self, tenant_id: uuid.UUID) -> None:
         await self._repo.mark_read(tenant_id)
+
+    async def email_enabled(self, tenant_id: uuid.UUID) -> bool:
+        return await self._repo.email_enabled(tenant_id)
+
+    async def set_email_enabled(self, tenant_id: uuid.UUID, enabled: bool) -> None:
+        await self._repo.set_email_enabled(tenant_id, enabled)
 
     async def pending(self, tenant_id: uuid.UUID) -> list[PendingView]:
         """What needs an answer now. Deadlines first, then the longest waiting."""

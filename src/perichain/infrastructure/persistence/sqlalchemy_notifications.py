@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -99,6 +99,21 @@ _PENDING = """
 """
 
 
+# A tenant that never opened its inbox gets a marker at the epoch: nothing counts as read.
+_SET_EMAIL = """
+    INSERT INTO notification_cursors (tenant_id, last_read_at, email_enabled) VALUES (:t, 'epoch', :on)
+    ON CONFLICT (tenant_id) DO UPDATE SET email_enabled = excluded.email_enabled
+"""
+# For the worker: the same feed, with the viewer's side, since some emails go to one side only.
+_SINCE = f"""
+    WITH items AS ({_ITEMS})
+    SELECT i.*, FALSE AS unread,
+           EXISTS (SELECT 1 FROM shipments s WHERE s.id = i.shipment_id AND s.buyer_tenant_id = :t) AS viewer_is_buyer,
+           EXISTS (SELECT 1 FROM shipments s WHERE s.id = i.shipment_id AND s.carrier_tenant_id = :t) AS viewer_is_carrier
+    FROM items i WHERE i.occurred_at > :since ORDER BY i.occurred_at
+"""
+
+
 class SQLAlchemyNotificationRepository(INotificationRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -123,6 +138,24 @@ class SQLAlchemyNotificationRepository(INotificationRepository):
 
     async def mark_read(self, tenant_id: uuid.UUID) -> None:
         await self._session.execute(text(_MARK_READ), {"t": tenant_id})
+
+    async def since(self, tenant_id: uuid.UUID, since: datetime) -> list[tuple[FeedRow, bool, bool]]:
+        """Feed rows newer than ``since``, each with (viewer is buyer, viewer is carrier)."""
+        rows = await self._session.execute(text(_SINCE), {**self._filters(tenant_id), "since": since})
+        found = []
+        for row in rows:
+            fields = dict(row._mapping)
+            sides = fields.pop("viewer_is_buyer"), fields.pop("viewer_is_carrier")
+            found.append((FeedRow(**fields), *sides))
+        return found
+
+    async def email_enabled(self, tenant_id: uuid.UUID) -> bool:
+        statement = text("SELECT email_enabled FROM notification_cursors WHERE tenant_id = :t")
+        enabled = (await self._session.execute(statement, {"t": tenant_id})).scalar_one_or_none()
+        return enabled is not False
+
+    async def set_email_enabled(self, tenant_id: uuid.UUID, enabled: bool) -> None:
+        await self._session.execute(text(_SET_EMAIL), {"t": tenant_id, "on": enabled})
 
     async def pending(self, tenant_id: uuid.UUID, *, inspection_window: timedelta) -> list[PendingRow]:
         rows = await self._session.execute(

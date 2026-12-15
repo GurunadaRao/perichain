@@ -67,6 +67,7 @@ from perichain.application.registry.use_cases import (
 from perichain.application.shipments.use_cases import ShipmentService
 from perichain.infrastructure.bootstrap import AppServices
 from perichain.infrastructure.database.engine import get_db_session
+from perichain.infrastructure.persistence.sqlalchemy_worker import SQLAlchemyWorkerStore
 
 
 def get_services(request: Request) -> AppServices:
@@ -364,6 +365,12 @@ def get_shipment_service(
         compliance=services.compliance_repository_factory(db_session),
         inspection_window=timedelta(hours=services.settings.INSPECTION_WINDOW_HOURS),
     )
+
+
+def get_worker_store(
+    session: AsyncSession | None = Depends(get_request_db_session),
+) -> SQLAlchemyWorkerStore:
+    return SQLAlchemyWorkerStore(cast(AsyncSession, session))
 
 
 def get_notification_service(

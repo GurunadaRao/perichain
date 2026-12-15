@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -83,3 +84,21 @@ class ResolveDisputeResponse(BaseModel):
 class BusinessStatusResponse(BaseModel):
     tenant_id: uuid.UUID
     status: str
+
+
+class WorkerStatusResponse(BaseModel):
+    heartbeat_age_seconds: float | None = Field(description="None until the worker has run once")
+    last_tick: dict[str, int]
+    outbox: dict[str, int] = Field(description="Email rows by status: PENDING, SENT, DEAD")
+
+
+class DeadEmailResponse(BaseModel):
+    model_config = FROM_DTO
+
+    id: uuid.UUID
+    recipient_tenant_id: uuid.UUID
+    business_name: str | None
+    subject: str
+    attempts: int
+    last_error: str | None
+    created_at: datetime

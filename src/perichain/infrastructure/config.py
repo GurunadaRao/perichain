@@ -116,6 +116,11 @@ class Settings(BaseSettings):
     # Shipments: how long a buyer has to accept or reject after the carrier says delivered.
     INSPECTION_WINDOW_HOURS: int = Field(default=24, ge=1)
 
+    # Worker (python -m perichain.cli run-worker). The daily limit leaves room under the Apps
+    # Script quota (100 a day on gmail.com) for verification codes, which share it.
+    WORKER_INTERVAL_SECONDS: int = Field(default=60, ge=1)
+    EMAIL_DAILY_LIMIT: int = Field(default=80, ge=0)
+
     # Telemetry
     TELEMETRY_DEDUP_TTL_SECONDS: int = 86400
     EXCURSION_DURATION_THRESHOLD_MINUTES: int = 20

@@ -1,6 +1,7 @@
 """Operator CLI. Usage: ``python -m perichain.cli create-admin --email ... --name ...``
+or ``python -m perichain.cli run-worker``.
 
-The only way to create a PLATFORM_ADMIN. It connects with ``DATABASE_URL`` (the
+``create-admin`` is the only way to create a PLATFORM_ADMIN. It connects with ``DATABASE_URL`` (the
 runtime role) in ``system`` scope, the same scope public registration uses, so no
 RLS policy is bypassed. The password is read from ``PERICHAIN_ADMIN_PASSWORD`` or
 prompted for; it is never accepted as an argument (it would land in shell history).
@@ -17,18 +18,22 @@ import sys
 from perichain.application.common.context import SCOPE_SYSTEM
 from perichain.application.identity.provision_admin import ProvisionPlatformAdminUseCase
 from perichain.domain.common.exceptions import DomainException
+from perichain.infrastructure.bootstrap import build_default_services
 from perichain.infrastructure.config import settings
 from perichain.infrastructure.database.engine import (
     apply_rls_context,
     async_session_factory,
     engine,
 )
+from perichain.infrastructure.email import AppsScriptEmailSender, IEmailSender, LoggingEmailSender
+from perichain.infrastructure.observability.logging import configure_logging
 from perichain.infrastructure.persistence.audit_sinks import SQLAlchemyAuditSink
 from perichain.infrastructure.persistence.sqlalchemy_repositories import (
     SQLAlchemyTenantRepository,
     SQLAlchemyUserRepository,
 )
 from perichain.infrastructure.security.password_hasher import Argon2idPasswordHasher
+from perichain.worker import Worker, run_forever
 
 
 async def _create_admin(args: argparse.Namespace, password: str) -> None:
@@ -53,6 +58,17 @@ async def _create_admin(args: argparse.Namespace, password: str) -> None:
     print(f"Created platform admin {admin.email} (user {admin.id}, tenant {admin.tenant_id}).")
 
 
+async def _run_worker() -> None:
+    configure_logging(settings)
+    sender: IEmailSender = (
+        AppsScriptEmailSender(url=settings.EMAIL_SCRIPT_URL, secret=settings.EMAIL_SCRIPT_SECRET)
+        if settings.EMAIL_SCRIPT_URL
+        else LoggingEmailSender()
+    )
+    worker = Worker(sessions=async_session_factory, services=build_default_services(settings), sender=sender)
+    await run_forever(worker, engine, interval_seconds=settings.WORKER_INTERVAL_SECONDS)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="perichain")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -62,11 +78,15 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--phone", required=True, help="E.g. +919876543210.")
     create.add_argument("--country", default="IN")
     create.add_argument("--tenant-name", default="Platform Operations")
+    sub.add_parser("run-worker", help="Run lapse and email jobs until stopped.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "run-worker":
+        asyncio.run(_run_worker())
+        return 0
     password = os.environ.get("PERICHAIN_ADMIN_PASSWORD") or getpass.getpass("Admin password: ")
     try:
         asyncio.run(_create_admin(args, password))

@@ -110,6 +110,7 @@ class Contract(BaseEntity):
         head: EventHead,
         previous: ContractState | None,
         reason: str | None = None,
+        source: str | None = None,
     ) -> ContractEvent:
         payload: dict[str, str | int | float | bool | None] = {
             "version": self.current_version,
@@ -119,6 +120,8 @@ class Contract(BaseEntity):
             payload["from_state"] = previous.value
         if reason:
             payload["reason"] = reason[:256]
+        if source:  # set when no person acted, so an audit can tell
+            payload["source"] = source
         return ContractEvent.create(
             contract_id=self.id,
             head=head,
@@ -149,6 +152,7 @@ class Contract(BaseEntity):
         actor_user_id: uuid.UUID,
         head: EventHead,
         reason: str | None = None,
+        source: str | None = None,
     ) -> ContractEvent:
         """Validates and applies a transition, returning the event that records it."""
         ContractStateMachine.validate_transition(self.state, new_state)
@@ -162,6 +166,7 @@ class Contract(BaseEntity):
             head=head,
             previous=previous,
             reason=reason,
+            source=source,
         )
 
     def _require_state(self, expected: ContractState) -> None:
@@ -302,7 +307,13 @@ class Contract(BaseEntity):
         )
 
     def cancel(
-        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead, reason: str | None = None
+        self,
+        *,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
+        reason: str | None = None,
+        source: str | None = None,
     ) -> ContractEvent:
         """Either party, while the contract is a draft, offered or accepted (state machine decides)."""
         self._party(actor_tenant_id)
@@ -318,6 +329,7 @@ class Contract(BaseEntity):
             actor_user_id=actor_user_id,
             head=head,
             reason=reason,
+            source=source,
         )
 
     def ship(self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead) -> ContractEvent:
@@ -346,10 +358,15 @@ class Contract(BaseEntity):
         )
 
     def accept_by_lapse(
-        self, *, actor_tenant_id: uuid.UUID, actor_user_id: uuid.UUID, head: EventHead
+        self,
+        *,
+        actor_tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        head: EventHead,
+        source: str | None = None,
     ) -> ContractEvent:
         """The buyer's inspection window closed unanswered. Recorded as its own action, with
-        whichever party's request noticed it as the actor."""
+        the worker (as the buyer) or whichever party's request noticed it first as the actor."""
         self._party(actor_tenant_id)
         self._require_state(ContractState.IN_TRANSIT)
         return self.transition_to(
@@ -358,6 +375,7 @@ class Contract(BaseEntity):
             actor_tenant_id=actor_tenant_id,
             actor_user_id=actor_user_id,
             head=head,
+            source=source,
         )
 
     def dispute(

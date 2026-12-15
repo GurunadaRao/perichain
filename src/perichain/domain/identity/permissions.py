@@ -27,6 +27,7 @@ class Permission(str, Enum):
     NOTIFICATIONS_MANAGE = "NOTIFICATIONS_MANAGE"  # own inbox: read it, mark it read
     REGISTRATION_REVIEW = "REGISTRATION_REVIEW"  # PLATFORM_ADMIN only (holds every permission)
     DISPUTE_RESOLVE = "DISPUTE_RESOLVE"  # PLATFORM_ADMIN only
+    WORKER_MANAGE = "WORKER_MANAGE"  # PLATFORM_ADMIN only: worker status and dead letters
 
 
 #: All a not-yet-approved user's token carries: verify contacts and complete onboarding.

@@ -66,6 +66,13 @@ uvicorn perichain.api.main:create_app --factory --reload
 
 The API is at http://localhost:8000, with interactive docs at http://localhost:8000/docs.
 
+Run the worker in a second terminal. It accepts deliveries nobody inspected, releases lapsed
+stock holds and sends notification emails (without Apps Script settings it only logs them):
+
+```powershell
+python -m perichain.cli run-worker
+```
+
 To run the API in Docker instead (this also applies migrations):
 
 ```powershell
