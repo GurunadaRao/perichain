@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections.abc import Sequence
+from decimal import Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from perichain.application.ports.matching import (
-    ICounterpartySearchPort,
     CounterpartySearchCriteria,
+    ICounterpartySearchPort,
+)
+from perichain.application.ports.repositories import (
+    ICandidateProjection,
+    IPublicDirectory,
+    PublicBusiness,
 )
 from perichain.domain.catalog.models import (
     MATCHABLE_VERIFICATION_STATUSES,
@@ -46,7 +53,7 @@ def _matches_prefilter(candidate: CounterpartyCandidate, criteria: CounterpartyS
     )
 
 
-class InMemoryCounterpartySearch(ICounterpartySearchPort):
+class InMemoryCounterpartySearch(ICounterpartySearchPort, ICandidateProjection):
     """LSP-compatible in-memory adapter for pure unit and API tests."""
 
     def __init__(self) -> None:
@@ -54,6 +61,13 @@ class InMemoryCounterpartySearch(ICounterpartySearchPort):
 
     def add(self, candidate: CounterpartyCandidate) -> None:
         self._items[candidate.profile_id] = candidate
+
+    async def replace_for_tenant(
+        self, tenant_id: uuid.UUID, candidates: Sequence[CounterpartyCandidate]
+    ) -> None:
+        self._items = {k: v for k, v in self._items.items() if v.tenant_id != tenant_id}
+        for candidate in candidates:  # keyed by profile+category so one profile can list several
+            self._items[uuid.uuid5(candidate.profile_id, candidate.product_category)] = candidate
 
     async def search(self, criteria: CounterpartySearchCriteria) -> list[CounterpartyCandidate]:
         # No limit here: ranking and slicing belong to the use case so that a
@@ -108,3 +122,58 @@ class SQLAlchemyCounterpartySearch(ICounterpartySearchPort):
         )
         rows = (await self._session.execute(statement)).scalars().all()
         return [_to_domain(row) for row in rows]
+
+
+class SQLAlchemyCandidateProjection(ICandidateProjection):
+    """Rebuilds one tenant's public rows inside the caller's transaction (RLS enforces who)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def replace_for_tenant(
+        self, tenant_id: uuid.UUID, candidates: Sequence[CounterpartyCandidate]
+    ) -> None:
+        await self._session.execute(
+            delete(MatchCandidateModel).where(MatchCandidateModel.tenant_id == tenant_id)
+        )
+        for c in candidates:
+            self._session.add(
+                MatchCandidateModel(
+                    id=uuid.uuid4(),
+                    tenant_id=c.tenant_id,
+                    profile_id=c.profile_id,
+                    legal_name=c.legal_name,
+                    country=c.country,
+                    latitude=c.coordinates.latitude,
+                    longitude=c.coordinates.longitude,
+                    capability_vector=list(c.capability_vector),
+                    verification_status=c.verification_status,
+                    product_category=c.product_category,
+                    available_kg=Decimal(str(c.available_kg)),
+                    status="ACTIVE",
+                )
+            )
+        await self._session.flush()
+
+
+class SQLAlchemyPublicDirectory(IPublicDirectory):
+    """Looks a business up in the public projection only (name and ids, nothing private)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_by_profile(self, profile_id: uuid.UUID) -> PublicBusiness | None:
+        row = (
+            await self._session.execute(
+                select(MatchCandidateModel.tenant_id, MatchCandidateModel.legal_name)
+                .where(
+                    MatchCandidateModel.profile_id == profile_id,
+                    MatchCandidateModel.status == "ACTIVE",
+                    MatchCandidateModel.verification_status.in_(_VERIFIED_STATUSES),
+                )
+                .limit(1)
+            )
+        ).first()
+        return None if row is None else PublicBusiness(
+            tenant_id=row.tenant_id, profile_id=profile_id, legal_name=row.legal_name
+        )

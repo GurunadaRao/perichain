@@ -10,8 +10,8 @@ from perichain.application.matching.dto import (
 )
 from perichain.application.matching.policy import MatchingPolicy
 from perichain.application.ports.matching import (
-    ICounterpartySearchPort,
     CounterpartySearchCriteria,
+    ICounterpartySearchPort,
 )
 from perichain.domain.catalog.matching import MatchingWeights, ScoreBreakdown, score_match
 from perichain.domain.catalog.models import MATCHABLE_VERIFICATION_STATUSES
@@ -103,7 +103,10 @@ class MatchDemandUseCase:
                 continue
             if candidate.product_category.strip().upper() != category:
                 continue
-            if candidate.available_kg <= 0 or len(candidate.capability_vector) != len(command.interest_vector):
+            # A hold takes the full quantity from one listing, so a short seller cannot fill it.
+            if candidate.available_kg < command.quantity_kg or len(candidate.capability_vector) != len(
+                command.interest_vector
+            ):
                 continue
 
             breakdown = score_match(

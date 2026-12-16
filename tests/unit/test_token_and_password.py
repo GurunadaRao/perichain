@@ -7,6 +7,7 @@ import pytest
 
 from perichain.application.ports.identity import AccessTokenClaims
 from perichain.domain.common.exceptions import AuthenticationException, TokenRevokedException
+from perichain.domain.identity.models import UserStatus
 from perichain.infrastructure.bootstrap import AppServices
 from perichain.infrastructure.security.password_hasher import Argon2idPasswordHasher
 from tests.helpers import build_user
@@ -24,12 +25,13 @@ def test_argon2id_hash_never_stores_plaintext() -> None:
 
 @pytest.mark.asyncio
 async def test_access_token_round_trip_and_revocation(services: AppServices) -> None:
-    user = build_user()
+    user = build_user(status=UserStatus.ACTIVE)
     tokens = services.token_service
     issued = tokens.create_access_token(user)
     claims = await tokens.decode_access_token(issued.token)
 
     assert isinstance(claims, AccessTokenClaims)
+    assert claims.scope == "full"
     assert claims.subject == user.id
     assert claims.tenant_id == user.tenant_id
     assert claims.role == user.role.value

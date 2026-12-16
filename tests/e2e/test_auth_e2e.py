@@ -8,10 +8,14 @@ import httpx
 import pytest
 from sqlalchemy import update
 
-from perichain.application.common.context import SCOPE_SYSTEM, bind_request_context, restore_request_context
+from perichain.application.common.context import (
+    SCOPE_SYSTEM,
+    bind_request_context,
+    restore_request_context,
+)
 from perichain.infrastructure.database.engine import apply_rls_context
 from perichain.infrastructure.database.models import UserModel
-from tests.helpers import register_payload
+from tests.helpers import approve_user_in_db, register_payload
 
 PREFIX = "/api/v1/auth"
 PASSWORD = "StrongPassword!234"
@@ -49,8 +53,11 @@ async def test_full_auth_lifecycle_rbac_and_tenant_isolation(db_env) -> None:
     access_token = str(login["access_token"])
     headers = _auth(access_token)
 
-    me = await client.get(f"{PREFIX}/me", headers=headers)
-    assert me.status_code == 200, me.text
+    # A pending user's token reaches onboarding but not the business API.
+    assert (await client.get(f"{PREFIX}/me", headers=headers)).status_code == 403
+    status = await client.get("/api/v1/onboarding/status", headers=headers)
+    assert status.status_code == 200, status.text
+    assert status.json()["step"] == "STEP1_DONE"
 
     sent = await client.post(f"{PREFIX}/otp/send", json={"channel": "PHONE"}, headers=headers)
     assert sent.status_code == 200, sent.text
@@ -65,9 +72,9 @@ async def test_full_auth_lifecycle_rbac_and_tenant_isolation(db_env) -> None:
         headers=headers,
     )
     assert verified.status_code == 200, verified.text
-    assert verified.json()["status"] == "ACTIVE"
-    # Phone verification activates the account but is not enough to transact:
-    # the email channel must be verified independently.
+    assert verified.json()["verification_status"] == "PHONE_VERIFIED"
+    # Verifying a contact never activates the account; only approval does.
+    assert verified.json()["status"] == "PENDING_VERIFICATION"
     assert verified.json()["can_transact"] is False
 
     email_sent = await client.post(f"{PREFIX}/otp/send", json={"channel": "EMAIL"}, headers=headers)
@@ -82,8 +89,16 @@ async def test_full_auth_lifecycle_rbac_and_tenant_isolation(db_env) -> None:
         headers=headers,
     )
     assert email_verified.status_code == 200, email_verified.text
-    assert email_verified.json()["status"] == "ACTIVE"
-    assert email_verified.json()["can_transact"] is True
+    assert email_verified.json()["status"] == "PENDING_VERIFICATION"
+    assert email_verified.json()["can_transact"] is False
+
+    # Approval (Phase 1b adds the admin endpoint) activates; a fresh login then carries a
+    # full token while the old onboarding token stays narrow.
+    await approve_user_in_db(db_env, "e2e@example.com")
+    assert (await client.get(f"{PREFIX}/me", headers=headers)).status_code == 403
+    login = await _login(client, email="e2e@example.com")
+    headers = _auth(str(login["access_token"]))
+    assert (await client.get(f"{PREFIX}/me", headers=headers)).json()["can_transact"] is True
 
     users = await client.get(f"{PREFIX}/users", headers=headers)
     assert users.status_code == 200, users.text
@@ -111,6 +126,20 @@ async def test_full_auth_lifecycle_rbac_and_tenant_isolation(db_env) -> None:
     assert replay.status_code == 401
     assert replay.json()["error"]["code"] == "TOKEN_REVOKED"
 
+    # Replay detection kills EVERY session of the user, including access tokens that
+    # were already issued (they are rejected on the very next request).
+    after_replay = await client.get(f"{PREFIX}/me", headers=headers)
+    assert after_replay.status_code == 401
+    assert after_replay.json()["error"]["code"] == "TOKEN_REVOKED"
+
+    # The user can sign in again; the new session works until it is logged out.
+    login = await _login(client, email="e2e@example.com")
+    headers = _auth(str(login["access_token"]))
+    rotated = await client.post(
+        f"{PREFIX}/refresh", json={"refresh_token": login["refresh_token"]}
+    )
+    assert rotated.status_code == 200, rotated.text
+
     logout = await client.post(
         f"{PREFIX}/logout",
         json={"refresh_token": rotated.json()["refresh_token"]},
@@ -136,6 +165,7 @@ async def test_full_auth_lifecycle_rbac_and_tenant_isolation(db_env) -> None:
     finally:
         restore_request_context(tokens)
 
+    await approve_user_in_db(db_env, "admin-e2e@example.com")
     admin_login = await _login(client, email="admin-e2e@example.com")
     allowed = await client.get(
         f"{PREFIX}/admin/tenants", headers=_auth(str(admin_login["access_token"]))

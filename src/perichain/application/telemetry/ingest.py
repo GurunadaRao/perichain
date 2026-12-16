@@ -2,31 +2,24 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from perichain.application.common.pagination import PaginatedList
 from perichain.application.identity.audit import record_audit_event
-from perichain.application.identity.dto import RegisteredUser, UserProfile
 from perichain.application.ports.identity import (
     IAuditSink,
     ICacheService,
     IOTPVerificationService,
-    ITokenService,
-    IPasswordHasher,
 )
-from perichain.application.ports.repositories import IUserRepository, ITenantReader
 from perichain.application.ports.rate_limiting import IRateLimiter
+from perichain.application.ports.repositories import ITenantReader, IUserRepository
 from perichain.application.ports.telemetry import ITelemetryIngestionPort
 from perichain.domain.common.exceptions import (
-    DuplicateEventRejection,
     InvalidSensorReading,
     InvalidTelemetryEvent,
-    ExcursionDetectionFailed,
+    InvariantViolationException,
 )
 from perichain.domain.telemetry.event import TelemetryEvent
-from perichain.domain.telemetry.excursion import Excursion, ExcursionSeverity
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +137,7 @@ class IngestTelemetryUseCase:
             ) from e
 
         # ---- Step 4: Compute deterministic deduplication key ----
-        dedup_raw = f"{device_id}:{event.recorded_at.astimezone(timezone.utc).isoformat()}"
+        dedup_raw = f"{device_id}:{event.recorded_at.astimezone(UTC).isoformat()}"
         dedup_hash = hashlib.sha256(dedup_raw.encode("utf-8")).hexdigest()
         dedup_key_uuid = uuid.UUID(int=int(dedup_hash, 16) % (2**127))
 

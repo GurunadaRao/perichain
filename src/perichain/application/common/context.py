@@ -20,6 +20,7 @@ request_scope_var: ContextVar[str] = ContextVar("perichain_request_scope", defau
 SCOPE_TENANT = "tenant"
 SCOPE_PLATFORM = "platform"
 SCOPE_SYSTEM = "system"
+SCOPE_WORKER = "worker"  # set only by the worker process; read-only except its own tables
 
 
 @dataclass(frozen=True, slots=True)

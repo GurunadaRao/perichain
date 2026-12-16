@@ -11,10 +11,11 @@ from perichain.application.ports.identity import (
     RefreshContext,
     TokenPair,
 )
-from perichain.application.ports.inventory import BatchLock, IInventoryLockPort
+from perichain.application.ports.inventory import IInventoryLockPort, Reservation
 from perichain.application.ports.ml_models import ISpoilageRiskModel
 from perichain.application.ports.rate_limiting import IRateLimiter, RateLimitDecision
 from perichain.application.ports.repositories import (
+    IContractEventLog,
     IContractReader,
     IContractRepository,
     IContractWriter,
@@ -32,24 +33,24 @@ from perichain.application.ports.storage import IObjectStore, PresignedUpload, b
 from perichain.application.ports.telemetry import ITelemetryIngestionPort, ITelemetryQueryPort
 
 __all__ = [
-    "BatchLock",
+    "AccessToken",
+    "AccessTokenClaims",
     "IAuditSink",
     "ICacheService",
-    "IInventoryLockPort",
+    "IContractEventLog",
     "IContractReader",
     "IContractRepository",
     "IContractWriter",
+    "IInventoryLockPort",
+    "Reservation",
     "INetworkPostReader",
     "INetworkPostRepository",
     "INetworkPostWriter",
-    "IObjectStore",
-    "PresignedUpload",
-    "build_storage_key",
     "IOTPChallengeStore",
     "IOTPVerificationService",
+    "IObjectStore",
     "IPasswordHasher",
     "IRateLimiter",
-    "RateLimitDecision",
     "ISpoilageRiskModel",
     "ITelemetryIngestionPort",
     "ITelemetryQueryPort",
@@ -60,9 +61,10 @@ __all__ = [
     "IUserReader",
     "IUserRepository",
     "IUserWriter",
-    "AccessToken",
-    "AccessTokenClaims",
     "OTPDelivery",
+    "PresignedUpload",
+    "RateLimitDecision",
     "RefreshContext",
     "TokenPair",
+    "build_storage_key",
 ]

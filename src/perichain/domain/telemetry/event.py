@@ -3,8 +3,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from perichain.domain.common.entity import BaseEntity
 from perichain.domain.common.exceptions import InvariantViolationException
@@ -45,7 +44,7 @@ class TelemetryEvent(BaseEntity):
             )
         # Ensure recorded_at is timezone-aware UTC
         if self.recorded_at.tzinfo is None:
-            object.__setattr__(self, "recorded_at", self.recorded_at.replace(tzinfo=timezone.utc))
+            object.__setattr__(self, "recorded_at", self.recorded_at.replace(tzinfo=UTC))
 
     @property
     def deduplication_key(self) -> str:

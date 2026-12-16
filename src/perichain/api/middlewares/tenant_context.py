@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 
-from datetime import datetime, timezone
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -17,7 +17,7 @@ from perichain.application.common.context import (
     restore_request_context,
 )
 from perichain.application.ports.identity import AccessTokenClaims, ITokenService
-from perichain.domain.common.exceptions import DomainException
+from perichain.domain.common.exceptions import AuthBackendUnavailableException, DomainException
 from perichain.domain.identity.models import UserRole
 
 CORRELATION_ID_HEADER = "X-Correlation-ID"
@@ -36,10 +36,13 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
         *,
         token_service: ITokenService,
         public_paths: frozenset[str],
+        onboarding_allowed_prefixes: tuple[str, ...] = (),
     ) -> None:
         super().__init__(app)  # type: ignore[arg-type]
         self._tokens = token_service
         self._public_paths = public_paths
+        # Fail closed: with no prefixes, an onboarding token reaches nothing.
+        self._onboarding_allowed = onboarding_allowed_prefixes
 
     async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         correlation_id = str(getattr(request.state, "correlation_id", ""))
@@ -58,8 +61,24 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
 
                 try:
                     claims = await self._tokens.decode_access_token(header[7:].strip())
+                except AuthBackendUnavailableException as exc:
+                    # Fail closed: cannot verify revocation, so do not let the request in.
+                    return self._error(request, exc.code, exc.message, 503)
                 except DomainException as exc:
                     return self._error(request, exc.code, exc.message, 401)
+
+                # A user awaiting approval holds an onboarding token: it may only verify
+                # contacts and complete onboarding, never reach business routes.
+                if claims.scope == "onboarding" and not request.url.path.startswith(
+                    self._onboarding_allowed
+                ):
+                    return self._error(
+                        request,
+                        "ONBOARDING_REQUIRED",
+                        "Complete onboarding and wait for approval to use this endpoint.",
+                        403,
+                        issue="Account is awaiting approval.",
+                    )
 
                 if claims.role == UserRole.PLATFORM_ADMIN.value:
                     scope = SCOPE_PLATFORM
@@ -88,14 +107,20 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
         request.state.user_role = claims.role
 
     @staticmethod
-    def _error(request: Request, code: str, message: str, status_code: int) -> JSONResponse:
+    def _error(
+        request: Request,
+        code: str,
+        message: str,
+        status_code: int,
+        issue: str = "Valid bearer token required.",
+    ) -> JSONResponse:
         payload = ErrorResponse(
             error=ErrorBody(
                 code=code,
                 message=message,
                 correlation_id=str(getattr(request.state, "correlation_id", "")),
-                timestamp=datetime.now(timezone.utc),
-                details=[ErrorDetail(field="authorization", issue="Valid bearer token required.")],
+                timestamp=datetime.now(UTC),
+                details=[ErrorDetail(field="authorization", issue=issue)],
             )
         )
         headers = {"WWW-Authenticate": "Bearer"} if status_code == 401 else None

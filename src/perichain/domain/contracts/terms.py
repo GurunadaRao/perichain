@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import math
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from perichain.domain.catalog.matching import PRODUCT_CATEGORIES
 from perichain.domain.common.entity import BaseEntity
 from perichain.domain.common.exceptions import InvariantViolationException
 from perichain.domain.common.value_objects import GeoCoordinates, Money, TemperatureRange
@@ -30,8 +31,16 @@ class ContractTerms:
     delivery_window_end: datetime
     penalty_per_hour_delay: Money
     penalty_per_excursion_hour: Money
+    #: The listing category this deal draws stock from. None only on contracts drafted
+    #: before the field existed.
+    product_category: str | None = None
 
     def __post_init__(self) -> None:
+        if self.product_category is not None and self.product_category not in PRODUCT_CATEGORIES:
+            raise InvariantViolationException(
+                f"Product category must be one of: {', '.join(PRODUCT_CATEGORIES)}.",
+                details=[{"field": "product_category", "issue": "Unknown category."}],
+            )
         if not self.commodity_name.strip():
             raise InvariantViolationException(
                 "Commodity name is required.",
@@ -42,12 +51,12 @@ class ContractTerms:
                 "Quality grade is required.",
                 details=[{"field": "quality_grade", "issue": "Cannot be empty."}],
             )
-        if not math.isfinite(float(self.quantity_kg)) or self.quantity_kg <= Decimal("0"):
+        if not math.isfinite(float(self.quantity_kg)) or self.quantity_kg <= Decimal(0):
             raise InvariantViolationException(
                 "Contract quantity must be a finite positive number.",
                 details=[{"field": "quantity_kg", "issue": "Must be greater than zero."}],
             )
-        if not math.isfinite(float(self.price_per_kg.amount)) or self.price_per_kg.amount <= Decimal("0"):
+        if not math.isfinite(float(self.price_per_kg.amount)) or self.price_per_kg.amount <= Decimal(0):
             raise InvariantViolationException(
                 "Contract price must be a finite positive number.",
                 details=[{"field": "price_per_kg", "issue": "Must be greater than zero."}],
@@ -89,7 +98,7 @@ class ContractTerms:
             ("penalty_per_hour_delay", self.penalty_per_hour_delay),
             ("penalty_per_excursion_hour", self.penalty_per_excursion_hour),
         ):
-            if not math.isfinite(float(penalty.amount)) or penalty.amount < Decimal("0"):
+            if not math.isfinite(float(penalty.amount)) or penalty.amount < Decimal(0):
                 raise InvariantViolationException(
                     "Penalty amounts cannot be negative or non-finite.",
                     details=[{"field": field_name, "issue": "Invalid penalty."}],
@@ -121,3 +130,5 @@ class ContractVersion(BaseEntity):
     change_reason: str = "Initial draft"
     status: str = "PENDING"
     approved_by_user_id: uuid.UUID | None = None
+    kind: str = "INITIAL"  # INITIAL, COUNTER or AMENDMENT
+    proposed_by: str | None = None  # BUYER or SELLER; None on versions written before counters

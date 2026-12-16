@@ -2,33 +2,47 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Body, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request, status
 from fastapi.responses import Response
 
-from perichain.api.dependencies.auth import get_current_claims, get_current_user, require_permissions
+from perichain.api.dependencies.auth import (
+    get_current_claims,
+    get_current_user,
+    require_permissions,
+)
 from perichain.api.dependencies.container import (
     AppServices,
     IdentityUseCases,
     get_identity_use_cases,
     get_services,
 )
+from perichain.api.middlewares.security import resolve_client_ip
 from perichain.api.v1.auth.schemas import (
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LoginRequest,
     LogoutRequest,
     OTPRequest,
     OTPResponse,
     OTPVerifyRequest,
     RefreshRequest,
-    RegisterRequest,
     RegisteredUserResponse,
+    RegisterRequest,
+    ResetPasswordRequest,
     TenantListResponse,
     TenantSummaryResponse,
     TokenResponse,
     UserListResponse,
     UserProfileResponse,
 )
-from perichain.application.identity.dto import AuthenticationResult, RegisterUserCommand, UserProfile
-from perichain.application.ports.identity import AccessTokenClaims
+from perichain.application.identity.dto import (
+    AuthenticationResult,
+    RegisterUserCommand,
+    UserProfile,
+)
+from perichain.application.ports.identity import AccessTokenClaims, IOTPVerificationService
+from perichain.domain.common.exceptions import OTPDeliveryFailedException
+from perichain.domain.identity.otp import OTPChannel
 from perichain.domain.identity.permissions import Permission
 
 router = APIRouter(prefix="/auth", tags=["Identity & Access"])
@@ -65,13 +79,57 @@ async def register(
 
 @router.post("/login", response_model=TokenResponse)
 async def login(
+    request: Request,
     payload: LoginRequest,
     use_cases: IdentityUseCases = Depends(get_identity_use_cases),
+    services: AppServices = Depends(get_services),
 ) -> TokenResponse:
     result = await use_cases.authenticate.execute(
-        email=payload.email, password=payload.password.get_secret_value()
+        email=payload.email,
+        password=payload.password.get_secret_value(),
+        # Same proxy-aware resolution the rate limiter uses (spoof-resistant).
+        client_ip=resolve_client_ip(request, services.settings.trusted_proxy_networks),
     )
     return _token_response(result)
+
+
+async def _send_reset_code(
+    otp: IOTPVerificationService, challenge_id: uuid.UUID, destination: str
+) -> None:
+    try:
+        await otp.deliver(challenge_id=challenge_id, destination=destination, channel=OTPChannel.EMAIL)
+    except OTPDeliveryFailedException:
+        pass  # already logged by the adapter; the caller can ask again
+
+
+@router.post("/password/forgot", response_model=ForgotPasswordResponse, status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    background: BackgroundTasks,
+    use_cases: IdentityUseCases = Depends(get_identity_use_cases),
+    services: AppServices = Depends(get_services),
+) -> ForgotPasswordResponse:
+    pending = await use_cases.request_password_reset.execute(email=payload.email)
+    if pending is None:
+        return ForgotPasswordResponse()
+    background.add_task(_send_reset_code, services.otp_service, pending.challenge_id, pending.destination)
+    return ForgotPasswordResponse(dev_code=pending.dev_code if services.settings.allows_dev_otp else None)
+
+
+@router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+async def reset_password(
+    request: Request,
+    payload: ResetPasswordRequest,
+    use_cases: IdentityUseCases = Depends(get_identity_use_cases),
+    services: AppServices = Depends(get_services),
+) -> Response:
+    await use_cases.reset_password.execute(
+        email=payload.email,
+        code=payload.code,
+        new_password=payload.new_password.get_secret_value(),
+        client_ip=resolve_client_ip(request, services.settings.trusted_proxy_networks),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -97,6 +155,16 @@ async def logout(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+async def logout_all(
+    claims: AccessTokenClaims = Depends(get_current_claims),
+    use_cases: IdentityUseCases = Depends(get_identity_use_cases),
+) -> Response:
+    """Ends every session of the caller on every device, effective immediately."""
+    await use_cases.logout_all.execute(claims=claims)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/otp/send", response_model=OTPResponse)
 async def send_otp(
     payload: OTPRequest,
@@ -114,7 +182,7 @@ async def send_otp(
         expires_in_seconds=result.expires_in_seconds,
         dev_code=(
             result.dev_code
-            if services.settings.APP_DEBUG and not services.settings.is_production
+            if services.settings.allows_dev_otp
             else None
         ),
     )

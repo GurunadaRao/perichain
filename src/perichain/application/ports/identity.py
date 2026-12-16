@@ -10,7 +10,6 @@ from perichain.domain.identity.models import User
 from perichain.domain.identity.otp import OTPChallenge, OTPChannel
 from perichain.domain.identity.value_objects import HashedPassword
 
-
 # ---------------------------------------------------------------------------
 # Value payloads crossing the application boundary (framework-free)
 # ---------------------------------------------------------------------------
@@ -27,6 +26,8 @@ class AccessTokenClaims:
     # Permission snapshot from token issuance. Empty for legacy tokens; the RBAC
     # dependency falls back to a deny-by-default role lookup in that case.
     permissions: tuple[str, ...] = ()
+    # "onboarding" for users awaiting approval (restricted routes), else "full".
+    scope: str = "full"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,35 @@ class IPasswordHasher(Protocol):
     def hash(self, raw_password: str) -> HashedPassword: ...
 
     def verify(self, raw_password: str, hashed_password: HashedPassword) -> bool: ...
+
+    async def ahash(self, raw_password: str) -> HashedPassword:
+        """Hash off the event loop with bounded concurrency (CPU/memory hard)."""
+        ...
+
+    async def averify(self, raw_password: str, hashed_password: HashedPassword) -> bool:
+        """Verify off the event loop with bounded concurrency."""
+        ...
+
+    def needs_rehash(self, hashed_password: HashedPassword) -> bool:
+        """True when the stored digest uses weaker parameters than current policy."""
+        ...
+
+    @property
+    def dummy_hash(self) -> HashedPassword:
+        """A valid digest of a random secret, verified when the account does not exist
+        so unknown and known emails cost the same CPU time."""
+        ...
+
+
+class ISecurityEvents(Protocol):
+    """Sink for security telemetry (failed logins, lockouts, denials).
+
+    Deliberately separate from the business audit chain: unauthenticated events are
+    attacker-controlled in volume and must not write to a shared, row-locked ledger.
+    Never pass emails, passwords, tokens or OTP codes.
+    """
+
+    def record(self, event: str, **fields: str | int | bool) -> None: ...
 
 
 class ICacheService(Protocol):

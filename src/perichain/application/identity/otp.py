@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 from perichain.application.identity.audit import record_audit_event
@@ -7,10 +8,10 @@ from perichain.application.identity.dto import OTPChallengeResult, UserProfile
 from perichain.application.identity.mappers import to_user_profile
 from perichain.application.identity.policy import IdentityPolicy
 from perichain.application.ports.identity import (
+    IAuditSink,
     ICacheService,
     IOTPChallengeStore,
     IOTPVerificationService,
-    IAuditSink,
 )
 from perichain.application.ports.repositories import IUserRepository
 from perichain.domain.common.events import AuditAction
@@ -21,6 +22,7 @@ from perichain.domain.common.exceptions import (
     InvariantViolationException,
     OTPChallengeExpiredException,
     OTPChallengeLockedException,
+    OTPDeliveryFailedException,
 )
 from perichain.domain.identity.models import User
 from perichain.domain.identity.otp import OTPChallenge, OTPChannel
@@ -57,8 +59,13 @@ class SendOTPUseCase:
         if already_verified:
             raise InvariantViolationException("This contact channel is already verified.")
 
+        destination = str(user.phone_number if channel is OTPChannel.PHONE else user.email)
         scope = f"{tenant_id}:{user_id}:{channel.value}"
-        cooldown_key = f"otp:cooldown:{scope}"
+        # Cooldown is per destination, so a corrected phone number can be verified at once.
+        # The window count below stays per account and channel, which still caps how many
+        # numbers one account can make us text.
+        destination_digest = hashlib.sha256(destination.encode("utf-8")).hexdigest()[:16]
+        cooldown_key = f"otp:cooldown:{scope}:{destination_digest}"
         if not await self._cache.add_if_absent(
             cooldown_key, "1", self._policy.otp_resend_cooldown_seconds
         ):
@@ -73,7 +80,6 @@ class SendOTPUseCase:
             raise InvariantViolationException("Verification code request limit reached.")
 
         challenge_id = uuid.uuid4()
-        destination = str(user.phone_number if channel is OTPChannel.PHONE else user.email)
         delivery = await self._otp.issue_code(
             challenge_id=challenge_id,
             destination=destination,
@@ -93,11 +99,17 @@ class SendOTPUseCase:
             max_attempts=self._policy.otp_max_attempts,
         )
         await self._challenges.save(challenge)
-        await self._otp.deliver(
-            challenge_id=challenge_id,
-            destination=destination,
-            channel=channel,
-        )
+        try:
+            await self._otp.deliver(
+                challenge_id=challenge_id,
+                destination=destination,
+                channel=channel,
+            )
+        except OTPDeliveryFailedException:
+            # Nothing arrived: allow an immediate retry (the hourly cap still counts it).
+            await self._cache.delete(cooldown_key)
+            await self._challenges.delete(challenge_id)
+            raise
 
         await record_audit_event(
             self._audit,
@@ -118,7 +130,7 @@ class SendOTPUseCase:
 
 
 class VerifyOTPUseCase:
-    """Validates a code, enforces the 5-attempt lock, and activates the account."""
+    """Validates a code, enforces the 5-attempt lock, and records the verified contact."""
 
     def __init__(
         self,
@@ -186,8 +198,8 @@ class VerifyOTPUseCase:
 
     @staticmethod
     def _apply_verification(user: User, channel: OTPChannel) -> None:
+        # Records the verification only. Activation is the admin's decision (approval).
         if channel is OTPChannel.PHONE:
             user.verify_phone()
         else:
             user.verify_email()
-        user.activate()

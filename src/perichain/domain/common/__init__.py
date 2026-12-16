@@ -4,8 +4,8 @@ from perichain.domain.common.exceptions import (
     CrossTenantViolationException,
     DomainException,
     EntityNotFoundException,
-    InvariantViolationException,
     InvalidStateTransitionException,
+    InvariantViolationException,
 )
 from perichain.domain.common.value_objects import GeoCoordinates, Money, TemperatureRange
 
@@ -17,8 +17,8 @@ __all__ = [
     "DomainException",
     "EntityNotFoundException",
     "GeoCoordinates",
-    "InvariantViolationException",
     "InvalidStateTransitionException",
+    "InvariantViolationException",
     "Money",
     "TemperatureRange",
 ]

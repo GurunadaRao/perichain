@@ -1,13 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
-from typing import Optional
 
-from pydantic import BaseModel, Field, UUID4, validator
-
-from perichain.domain.identity.models import UserRole
-
+from pydantic import BaseModel, Field, validator
 
 STRICT = BaseModel.model_config if hasattr(BaseModel, "model_config") else {"extra": "forbid"}
 
@@ -36,17 +31,17 @@ class TelemetryEventCreate(BaseModel):
         le=100.0,
         description="Relative humidity in percentage. Plausible sensor range: 0% to 100%.",
     )
-    battery_percent: Optional[float] = Field(
+    battery_percent: float | None = Field(
         default=100.0,
         ge=0.0,
         le=100.0,
         description="Battery level in percentage. 0% to 100%.",
     )
-    status: Optional[str] = Field(
+    status: str | None = Field(
         default="NORMAL",
         description="Event status: NORMAL, WARNING, EXCURSION.",
     )
-    source: Optional[str] = Field(
+    source: str | None = Field(
         default="iot_device",
         max_length=64,
         description="Source of the reading (e.g., iot_device, gateway, simulator).",

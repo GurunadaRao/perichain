@@ -1,0 +1,41 @@
+# Work Log: Phase 0 (Foundations)
+
+*   **Plan:** `docs/designs/paper-backend-plan.md` (Draft v3), Phase 0
+*   **Started:** 2026-12-06 (approx. 08:00 GMT). **Closed:** 2026-12-06 09:08 GMT
+*   **Timestamps:** the first batch of rows (08:38) was logged at the end of the offline build; later rows carry the time of the live verification. Per-task start times were not captured.
+*   **Overall status: DONE.** All Phase 0 verification items passed against a live PostgreSQL 16 and Redis. Final run: **252 passed, 0 failed, 0 skipped**.
+
+## Task log
+
+| Timestamp (GMT) | Task | Summary of work | Action required | Remarks | Status |
+|---|---|---|---|---|---|
+| 2026-12-06 08:38 | Baseline measurement | Ran the suite and linters before changing anything: 218 passed and 33 skipped without Docker; ruff had 1 finding (import order in `migrations/env.py`). | Commit or tag the working tree as the baseline the plan calls for. | Not committed: no commit was requested and the tree has about 1,490 uncommitted changes. | Done (tag pending) |
+| 2026-12-06 08:38 | Freeze migrations 0001 and 0002 | Rewrote both as explicit `CREATE TABLE`, `CREATE INDEX` and RLS statements. They no longer import live models or call `create_all`. Downgrades drop their own tables in FK order, no `CASCADE`. | None. | Verified three ways: all 42 statements parse with the PostgreSQL parser; the frozen DDL equals the model-generated DDL (columns, types, nullability, constraints, indexes); the real `alembic` CLI ran upgrade, downgrade to base (only `alembic_version` left) and upgrade again on a live database. | Done, verified live |
+| 2026-12-06 08:38 | Remove `create_all` schema helper | Deleted `infrastructure/database/schema.py` (tracked, unmodified, no remaining references). | None. | Recoverable from git. | Done |
+| 2026-12-06 08:38 | Fix `apply_rls_policies`, add participant policy helper | `apply_rls_policies` now also installs the `match_candidates` policies (it previously left that table without RLS). Added `participant_policy_statements()` for buyer/seller tables (used in Phase 3). | None. | `tests/unit/test_rls_helpers.py`: 2 pass. | Done |
+| 2026-12-06 08:38 | Alembic environment | `migrations/env.py` accepts an injected URL, keeps application loggers alive in-process, commits explicitly, lint fixed. | None. | Exercised by the live test fixture and the live CLI run. | Done, verified live |
+| 2026-12-06 08:38 | Test bootstrap uses migrations | `tests/conftest.py` `db_env` empties the database and runs `alembic upgrade head` in a worker thread. Added `alembic_downgrade` and a `two_sessions` fixture. | None. | **Deviation from plan:** plan said TRUNCATE between tests; a full drop plus upgrade per test is simpler and exercises the migrations every time. Slower per test (suite takes about 2m45s). | Done, verified live |
+| 2026-12-06 09:00 | RLS introspection test | `tests/integration/test_rls_introspection.py` (7 tests): every public table has RLS enabled and forced; the policy set is exactly the expected one (`audit_events` stays append-only); no `true` predicates; only `match_candidates_select` opens rows to other tenants; runtime role is not superuser and lacks BYPASSRLS; a scratch table without RLS makes the gate fail. | None. | **Deviation:** plan also asserted "app role is not the table owner". Dropped on purpose: the runtime role owns the tables so FORCE RLS applies to it (`docker/init-scripts/02-runtime-role.sh`). All 7 pass live. | Done, verified live |
+| 2026-12-06 09:00 | Migration round-trip test | `tests/integration/test_migrations_roundtrip.py` (3 tests): downgrade to base leaves only `alembic_version`, re-upgrade restores all tables, system tenant is seeded, no migration imports live models. | None. | All 3 pass live. | Done, verified live |
+| 2026-12-06 08:38 | Route and role matrix | `tests/unit/test_route_role_matrix.py` (11 tests): every route must have an explicit access rule (a new route without one fails), protected routes return 401 without a token, the platform-admin route returns 403 for a farmer and 200 for an admin. | Extend the table in each later phase; add the onboarding-token rejection in Phase 1a. | 15 routes classified. | Done |
+| 2026-12-06 09:03 | Platform admin provisioning (CLI) | `ProvisionPlatformAdminUseCase` and `python -m perichain.cli create-admin` (password from `PERICHAIN_ADMIN_PASSWORD` or prompt, never an argument). | Run `create-admin` once on the real development database to create your first admin (see below). | Live run on a scratch database: created an active, KYC-verified `PLATFORM_ADMIN` with a 2-event audit chain; a duplicate email and a too-short password were each refused with a clean message. Scratch database dropped afterwards. | Done, verified live |
+| 2026-12-06 08:38 | Platform-scope proof (unit) | `tests/unit/test_platform_admin_scope.py` (6 tests): provisioned admin reaches the platform-only route; PLATFORM_ADMIN cannot be self-registered; farmer token refused; edited role claim rejected (401); token signed with a foreign key rejected (401). | None. | Platform scope comes only from the signed `role` claim. | Done |
+| 2026-12-06 09:05 | Platform-scope proof (live RLS) | `tests/integration/test_platform_admin_integration.py` (1 test): against real PostgreSQL, the admin lists every tenant through the platform RLS policy; a farmer gets 403 on the same route and 404 for the admin's user row. | None. | Proves the RLS half that the unit tests cannot. | Done, verified live |
+| 2026-12-06 08:38 | AT-001 tenant isolation test | **No change made.** The plan said mark it `xfail(strict)`, but it only tests the auth layer and passes, so a strict xfail would turn it red. | Rewrite to buyer, seller and outsider cases in Phase 3, when contracts exist. | Deliberate deviation from the plan text. | Skipped (by design) |
+| 2026-12-06 09:08 | Quality gates | Full suite with live Postgres and Redis: **252 passed, 0 skipped, 0 failed**. `ruff check src tests migrations`: clean. `mypy` on the files I changed: clean. Whole-tree `mypy src`: **28 errors in 10 files, all pre-existing** (recorded as the baseline; none in files I touched). | Keep the whole-tree mypy count at or below 28 in later phases. | One timing test (`test_concurrent_logins_do_not_stall_other_requests`) failed once while Docker was restarting about 40 other containers (logins took about 5 s each). It passes alone (4 s) and in the final full run, so it is load-sensitive, not a logic fault. Coverage was not measured. | Done |
+| 2026-12-06 09:00 | Local infrastructure | Started Docker Desktop and `docker compose up -d postgres redis` to run the live checks. | Decide whether to leave the containers running. | Starting Docker Desktop also brought back about 40 of your other containers through their own restart policies. I did not start or change those. | Done |
+
+## Remaining items for you (none block Phase 1a)
+
+| # | Action required | Why |
+|---|---|---|
+| 1 | Create your first admin: `PERICHAIN_ADMIN_PASSWORD=... python -m perichain.cli create-admin --email <you> --name "<name>" --phone +91... ` | I only ran it against a throwaway database, so your development database has no admin yet. Needs a password I should not choose for you. |
+| 2 | Commit or tag the working tree | The plan uses it as the baseline for mypy, coverage and downgrade checks. I did not commit because you did not ask. |
+| 3 | Decide: keep "drop and upgrade per test" or switch to TRUNCATE | Plan deviation; affects test speed only. |
+| 4 | Optional: set `path_separator = os` in `alembic.ini` | Silences an Alembic deprecation warning. Cosmetic. |
+
+## Files changed
+
+*   Modified: `migrations/versions/0001_auth_schema.py`, `migrations/versions/0002_matching_read_model.py`, `migrations/env.py`, `src/perichain/infrastructure/database/rls.py`, `tests/conftest.py`
+*   Deleted: `src/perichain/infrastructure/database/schema.py`
+*   Created: `src/perichain/cli.py`, `src/perichain/application/identity/provision_admin.py`, `tests/unit/test_platform_admin_scope.py`, `tests/unit/test_route_role_matrix.py`, `tests/unit/test_rls_helpers.py`, `tests/integration/test_rls_introspection.py`, `tests/integration/test_migrations_roundtrip.py`, `tests/integration/test_platform_admin_integration.py`, `work/phase-0-log.md`

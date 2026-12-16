@@ -58,7 +58,7 @@ class PostResult:
     @classmethod
     def from_entity(
         cls, post: NetworkPost, *, requesting_tenant_id: uuid.UUID, grants: tuple[AttachmentUploadResult, ...] = ()
-    ) -> "PostResult":
+    ) -> PostResult:
         is_own = post.tenant_id == requesting_tenant_id
         grant_by_filename = {grant.filename: grant for grant in grants}
         attachments: list[PostAttachmentResult] = []

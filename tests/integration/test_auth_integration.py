@@ -98,9 +98,11 @@ async def test_audit_chain_uses_sequential_locked_head(db_env) -> None:
                     select(AuditEventModel).order_by(AuditEventModel.sequence.asc())
                 )
             ).scalars().all()
-            assert [row.sequence for row in rows] == [1, 2]
+            # TENANT_CREATED, USER_REGISTERED, ONBOARDING_STEP_COMPLETED (STEP1_DONE)
+            assert [row.sequence for row in rows] == [1, 2, 3]
             assert rows[0].previous_hash == GENESIS_HASH
             assert rows[1].previous_hash == rows[0].hash
+            assert rows[2].previous_hash == rows[1].hash
 
             fork = AuditEvent.create(
                 tenant_id=tenant_id,
@@ -139,6 +141,24 @@ async def test_concurrent_refresh_consumes_token_once(db_env) -> None:
 
     losing = first if first.status_code == 401 else second
     assert losing.json()["error"]["code"] in {"TOKEN_REVOKED", "INVALID_CREDENTIALS"}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_password_reset_writes_through_rls(db_env) -> None:
+    """The public route has no tenant, yet must update the user and append to its audit chain."""
+    email = "reset@example.com"
+    await _register(db_env.client, email=email, tenant="Reset Farm")
+    sent = await db_env.client.post(f"{PREFIX}/password/forgot", json={"email": email})
+    reset = await db_env.client.post(
+        f"{PREFIX}/password/reset",
+        json={"email": email, "code": sent.json()["dev_code"], "new_password": "a-brand-new-passphrase"},
+    )
+    assert reset.status_code == 204, reset.text
+    login = await db_env.client.post(
+        f"{PREFIX}/login", json={"email": email, "password": "a-brand-new-passphrase"}
+    )
+    assert login.status_code == 200, login.text
 
 
 @pytest.mark.integration

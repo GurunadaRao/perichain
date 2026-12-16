@@ -10,11 +10,11 @@ from perichain.domain.common.exceptions import (
     InvalidCredentialsException,
     InvalidOTPException,
     OTPChallengeLockedException,
-    RegistrationRejectedException,
 )
 from perichain.domain.identity.models import UserRole
 from perichain.domain.identity.otp import OTPChannel
 from perichain.infrastructure.bootstrap import AppServices
+from tests.helpers import unique_phone
 
 
 def _repositories(services: AppServices):
@@ -45,10 +45,16 @@ def _otp_use_cases(services: AppServices) -> tuple[SendOTPUseCase, VerifyOTPUseC
     )
 
 
-async def _register(services: AppServices, email: str = "farmer@example.com"):
+async def _register(
+    services: AppServices, email: str = "farmer@example.com", phone: str | None = None
+):
     users, tenants, audit = _repositories(services)
     use_case = RegisterUserUseCase(
-        users=users, tenants=tenants, hasher=services.password_hasher, audit=audit
+        users=users,
+        tenants=tenants,
+        applications=services.registration_repository_factory(None),  # type: ignore[arg-type]
+        hasher=services.password_hasher,
+        audit=audit,
     )
     return await use_case.execute(
         RegisterUserCommand(
@@ -56,7 +62,7 @@ async def _register(services: AppServices, email: str = "farmer@example.com"):
             full_name="Test Farmer",
             email=email,
             password="StrongPassword!234",
-            phone_number="+919876543210",
+            phone_number=phone or unique_phone(),
             country="IN",
             role=UserRole.FARMER,
         )
@@ -64,18 +70,35 @@ async def _register(services: AppServices, email: str = "farmer@example.com"):
 
 
 @pytest.mark.asyncio
-async def test_registration_creates_tenant_and_rejects_duplicate_email_non_enumerably(
-    services: AppServices,
-) -> None:
+async def test_registration_creates_tenant_and_application(services: AppServices) -> None:
     first = await _register(services)
     users, tenants, _ = _repositories(services)
     assert await tenants.get_by_id(first.tenant_id) is not None
     assert await users.get_by_id(first.tenant_id, first.user_id) is not None
+    application = await services.registration_repository_factory(None).get_for_user(  # type: ignore[arg-type]
+        first.tenant_id, first.user_id
+    )
+    assert application is not None and application.step.value == "STEP1_DONE"
 
-    with pytest.raises(RegistrationRejectedException) as exc_info:
-        await _register(services)
-    assert exc_info.value.code == "REGISTRATION_REJECTED"
-    assert "already" not in exc_info.value.message.lower()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collide_on", ["email", "phone", "equivalent_phone_format"])
+async def test_taken_contact_looks_like_success_and_stores_nothing(
+    services: AppServices, collide_on: str
+) -> None:
+    first = await _register(services, email="owner@example.com", phone="+919812345678")
+    email = "owner@example.com" if collide_on == "email" else "other@example.com"
+    phone = {"email": None, "phone": "+919812345678", "equivalent_phone_format": "09812345678"}[
+        collide_on
+    ]
+
+    again = await _register(services, email=email, phone=phone)
+
+    users, tenants, _ = _repositories(services)
+    assert again.status == first.status and again.verification_status == first.verification_status
+    assert again.user_id != first.user_id  # fresh ids that refer to nothing
+    assert await tenants.get_by_id(again.tenant_id) is None
+    assert await users.get_by_id(again.tenant_id, again.user_id) is None
 
 
 @pytest.mark.asyncio
@@ -110,7 +133,9 @@ async def test_otp_verification_flow(services: AppServices) -> None:
         code=email.dev_code or "",
     )
 
-    assert profile.can_transact is True
+    # Verifying contacts no longer activates the account: only admin approval does.
+    assert profile.status == "PENDING_VERIFICATION"
+    assert profile.can_transact is False
     assert profile.verification_status == "PHONE_VERIFIED"
 
 
@@ -149,13 +174,16 @@ async def test_otp_five_attempt_lock(services: AppServices) -> None:
 @pytest.mark.asyncio
 async def test_authentication_issues_tokens_and_rejects_bad_password(services: AppServices) -> None:
     registered = await _register(services)
-    users, _, audit = _repositories(services)
+    users, tenants, audit = _repositories(services)
     use_case = AuthenticateUserUseCase(
         users=users,
+        tenants=tenants,
         hasher=services.password_hasher,
         tokens=services.token_service,
         audit=audit,
         policy=services.policy,
+        cache=services.cache,
+        security_events=services.security_events,
     )
 
     with pytest.raises(InvalidCredentialsException):

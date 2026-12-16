@@ -1,0 +1,20 @@
+# SEED DATA, NOT AUTHORITATIVE. Approximate city-centre coordinates entered by hand for
+# development and tests. Replace with a licensed full India PIN dataset (for example the
+# India Post / data.gov.in directory; check its licence) before production use.
+# Columns: pin_code,latitude,longitude
+pin_code,latitude,longitude
+110001,28.6328,77.2197
+400001,18.9387,72.8353
+560001,12.9763,77.5993
+600001,13.0827,80.2707
+700001,22.5726,88.3639
+500001,17.3850,78.4867
+411001,18.5204,73.8567
+380001,23.0225,72.5714
+302001,26.9124,75.7873
+226001,26.8467,80.9462
+534201,16.5449,81.5212
+520001,16.5062,80.6480
+530001,17.6868,83.2185
+695001,8.5241,76.9366
+141001,30.9010,75.8573

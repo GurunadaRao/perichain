@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Mapping
+from typing import Any
 
 
 class AuditAction(str, Enum):
@@ -21,8 +22,18 @@ class AuditAction(str, Enum):
     LOGIN_FAILED = "LOGIN_FAILED"
     TOKEN_REFRESHED = "TOKEN_REFRESHED"
     TOKEN_REVOKED = "TOKEN_REVOKED"
+    PASSWORD_RESET = "PASSWORD_RESET"
     PERMISSION_DENIED = "PERMISSION_DENIED"
     CROSS_TENANT_ACCESS_DENIED = "CROSS_TENANT_ACCESS_DENIED"
+
+    # Onboarding (Phase 1a/1b): step progress, then submit and the admin decision.
+    ONBOARDING_STEP_COMPLETED = "ONBOARDING_STEP_COMPLETED"
+    ONBOARDING_SUBMITTED = "ONBOARDING_SUBMITTED"
+    ONBOARDING_APPROVED = "ONBOARDING_APPROVED"
+    ONBOARDING_REJECTED = "ONBOARDING_REJECTED"
+    PHONE_RELEASED = "PHONE_RELEASED"
+    BUSINESS_SUSPENDED = "BUSINESS_SUSPENDED"
+    BUSINESS_REINSTATED = "BUSINESS_REINSTATED"
 
     # Phase 3 — contract lifecycle and business social network. These actions are
     # deliberately part of the domain vocabulary so every use case emits the same
@@ -75,7 +86,7 @@ class AuditEvent:
         payload: Mapping[str, str | int | float | bool | None] | None = None,
         occurred_at: datetime | None = None,
         sequence: int = 1,
-    ) -> "AuditEvent":
+    ) -> AuditEvent:
         event = cls(
             event_id=uuid.uuid4(),
             tenant_id=tenant_id,
@@ -84,7 +95,7 @@ class AuditEvent:
             entity_type=entity_type,
             entity_id=entity_id,
             correlation_id=correlation_id,
-            occurred_at=occurred_at or datetime.now(timezone.utc),
+            occurred_at=occurred_at or datetime.now(UTC),
             previous_hash=previous_hash,
             payload=dict(payload or {}),
             hash="",

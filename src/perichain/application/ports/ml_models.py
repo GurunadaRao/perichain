@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Protocol
+
 from perichain.domain.risk.shelf_life import SpoilageRiskScore
 
 

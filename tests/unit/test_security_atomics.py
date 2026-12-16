@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from perichain.domain.identity.otp import OTPChannel, OTPChallenge
+from perichain.domain.identity.otp import OTPChallenge, OTPChannel
 from perichain.infrastructure.cache.cache import InMemoryCache
 from perichain.infrastructure.persistence.otp_challenge_store import InMemoryOTPChallengeStore
 
@@ -29,7 +29,7 @@ async def test_otp_challenge_can_only_be_claimed_once() -> None:
         channel=OTPChannel.PHONE,
         destination="+919876543210",
         hashed_code="digest",
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
     await store.save(challenge)
 

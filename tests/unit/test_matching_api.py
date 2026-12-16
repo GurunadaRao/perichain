@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from perichain.domain.catalog.models import CounterpartyCandidate
 from perichain.domain.common.value_objects import GeoCoordinates
 from perichain.infrastructure.geo.candidates import InMemoryCounterpartySearch
-from tests.helpers import register_payload
+from tests.helpers import approve_user, register_payload
 
 PREFIX = "/api/v1/auth"
 MATCH_PATH = "/api/v1/catalog/match-demand"
@@ -44,11 +44,12 @@ def _candidate(name: str, latitude: float, longitude: float) -> CounterpartyCand
     )
 
 
-async def _register_and_login(client: httpx.AsyncClient, email: str) -> str:
+async def _register_and_login(client: httpx.AsyncClient, services, email: str) -> str:
     response = await client.post(
         f"{PREFIX}/register", json=register_payload(email=email, tenant_name="Matching Test FPO")
     )
     assert response.status_code == 201, response.text
+    await approve_user(services, email)
     login = await client.post(f"{PREFIX}/login", json={"email": email, "password": PASSWORD})
     assert login.status_code == 200, login.text
     return str(login.json()["access_token"])
@@ -66,7 +67,7 @@ async def test_match_returns_ranked_transparent_results(client, services) -> Non
     search = cast(InMemoryCounterpartySearch, services.counterparty_search_factory(cast(AsyncSession, None)))
     search.add(_candidate("Near Farm", 16.55, 81.75))
     search.add(_candidate("Far Farm", 16.90, 81.10))
-    token = await _register_and_login(client, "matcher@example.com")
+    token = await _register_and_login(client, services, "matcher@example.com")
 
     response = await client.post(
         MATCH_PATH, json=PAYLOAD, headers={"Authorization": f"Bearer {token}"}
@@ -98,8 +99,8 @@ async def test_match_returns_ranked_transparent_results(client, services) -> Non
 
 
 @pytest.mark.asyncio
-async def test_match_rejects_invalid_payload(client) -> None:
-    token = await _register_and_login(client, "invalid-payload@example.com")
+async def test_match_rejects_invalid_payload(client, services) -> None:
+    token = await _register_and_login(client, services, "invalid-payload@example.com")
     payload = {**PAYLOAD, "interest_vector": ["not-a-number"]}
     response = await client.post(
         MATCH_PATH, json=payload, headers={"Authorization": f"Bearer {token}"}

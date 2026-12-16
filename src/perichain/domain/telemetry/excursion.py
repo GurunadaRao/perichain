@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
+
 from perichain.domain.common.entity import BaseEntity
+from perichain.domain.common.exceptions import InvariantViolationException
 
 
 class ExcursionSeverity(str, Enum):
@@ -39,9 +41,9 @@ class Excursion(BaseEntity):
             )
         # Ensure timestamps are timezone-aware UTC
         if self.started_at.tzinfo is None:
-            object.__setattr__(self, "started_at", self.started_at.replace(tzinfo=timezone.utc))
+            object.__setattr__(self, "started_at", self.started_at.replace(tzinfo=UTC))
         if self.ended_at is not None and self.ended_at.tzinfo is None:
-            object.__setattr__(self, "ended_at", self.ended_at.replace(tzinfo=timezone.utc))
+            object.__setattr__(self, "ended_at", self.ended_at.replace(tzinfo=UTC))
 
     @property
     def duration_minutes(self) -> float:
@@ -51,6 +53,6 @@ class Excursion(BaseEntity):
 
     def close(self, resolved_at: datetime) -> None:
         """Closes active excursion window when temperatures return to contractual tolerance."""
-        self.ended_at = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=timezone.utc)
+        self.ended_at = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=UTC)
         self.is_active = False
 
